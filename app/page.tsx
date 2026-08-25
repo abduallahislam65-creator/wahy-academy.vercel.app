@@ -29,17 +29,21 @@ export default function Home() {
           />
         </div>
 
-        {/* اسم الأكاديمية باللون الذهبي المعدني ومسحوبة للأعلى */}
-        <h1 className="mt-[-25px] text-4xl md:text-5xl font-extrabold mb-4 tracking-tight bg-gradient-to-r from-[#C5A059] via-[#F3E5AB] to-[#C5A059] text-transparent bg-clip-text z-10 relative drop-shadow-md">
+        {/* 
+          اسم الأكاديمية: 
+          تم إضافة (py-4) و (leading-normal) لمنع قص الهمزة وحرف الياء 
+          مع تعديل (mt-[-30px]) للحفاظ على القرب من اللوجو
+        */}
+        <h1 className="mt-[-30px] text-4xl md:text-5xl font-extrabold mb-2 tracking-tight bg-gradient-to-r from-[#C5A059] via-[#F3E5AB] to-[#C5A059] text-transparent bg-clip-text z-10 relative drop-shadow-md py-4 leading-normal">
           أكاديمية وحي
         </h1>
         
-        {/* الوصف (تم حل مشكلة التداخل بزيادة المسافة وضبط ارتفاع السطر) */}
+        {/* الوصف */}
         <p className="text-lg md:text-xl text-[#8E9BAE] mb-12 text-center max-w-lg font-semibold leading-relaxed z-10 relative">
           نظام إدارة الموارد المؤسسية (ERP) المتقدم
         </p>
 
-        {/* لوحة التحكم (تصميم مؤسسي حاد بعيد عن شكل الذكاء الاصطناعي المعتاد) */}
+        {/* لوحة التحكم */}
         <div className="bg-[#161a22]/95 backdrop-blur-sm border border-[#232936] p-7 rounded-lg shadow-[0_25px_50px_-12px_rgba(0,0,0,0.7)] w-full max-w-md z-10 relative">
           
           <h2 className="text-xs tracking-widest font-bold text-[#6B7A90] border-b border-[#232936] pb-4 mb-6 flex items-center gap-2 uppercase">
