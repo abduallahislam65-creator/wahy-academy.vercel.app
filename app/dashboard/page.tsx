@@ -19,7 +19,7 @@ export default function Dashboard() {
       
       <div className="min-h-screen bg-royal-wall font-cairo text-white flex" dir="rtl">
         
-        {/* القائمة الجانبية (روابط حقيقية وموصولة تماماً) */}
+        {/* القائمة الجانبية المحدثة */}
         <aside className="w-64 bg-[#161a22]/95 border-l border-[#232936] backdrop-blur-sm hidden md:flex flex-col">
           <div className="p-6 border-b border-[#232936] flex items-center gap-3">
             <img src="/Logo.png" alt="Wahy Academy" className="w-10 h-10 drop-shadow-[0_2px_5px_rgba(0,0,0,0.5)]" />
@@ -35,6 +35,10 @@ export default function Dashboard() {
             </a>
             <a href="/dashboard/teachers" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
               إدارة المعلمين
+            </a>
+            {/* الزر الجديد الذي أضفناه */}
+            <a href="/dashboard/trials" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
+              حصص التجربة
             </a>
             <a href="/dashboard/schedule" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
               الجدول والجلسات
@@ -67,13 +71,13 @@ export default function Dashboard() {
               <div className="bg-[#161a22]/90 backdrop-blur-sm border border-[#232936] p-6 rounded-xl shadow-lg relative overflow-hidden group hover:border-[#C5A059]/50 transition-colors">
                 <div className="absolute top-0 right-0 w-1.5 h-full bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]"></div>
                 <h3 className="text-[#9BA5B5] text-sm font-bold mb-1">إجمالي الطلاب</h3>
-                <p className="text-4xl font-extrabold text-white mt-2">0</p>
+                <p className="text-4xl font-extrabold text-white mt-2">1</p>
               </div>
               
               <div className="bg-[#161a22]/90 backdrop-blur-sm border border-[#232936] p-6 rounded-xl shadow-lg relative overflow-hidden group hover:border-[#C5A059]/50 transition-colors">
                 <div className="absolute top-0 right-0 w-1.5 h-full bg-[#C5A059] shadow-[0_0_10px_rgba(197,160,89,0.5)]"></div>
                 <h3 className="text-[#9BA5B5] text-sm font-bold mb-1">المعلمون النشطون</h3>
-                <p className="text-4xl font-extrabold text-white mt-2">0</p>
+                <p className="text-4xl font-extrabold text-white mt-2">1</p>
               </div>
               
               <div className="bg-[#161a22]/90 backdrop-blur-sm border border-[#232936] p-6 rounded-xl shadow-lg relative overflow-hidden group hover:border-[#C5A059]/50 transition-colors">
