@@ -2,9 +2,13 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-gray-950 text-white flex flex-col items-center justify-center p-4" dir="rtl">
       
-      {/* شعار مؤقت حتى نرفع اللوجو الرسمي */}
-      <div className="w-24 h-24 bg-emerald-600 rounded-full flex items-center justify-center mb-6 shadow-[0_0_40px_rgba(5,150,105,0.4)]">
-        <span className="text-3xl font-bold">Wahy</span>
+      {/* اللوجو الرسمي الفخم */}
+      <div className="mb-8 flex justify-center">
+        <img 
+          src="/Logo.png" 
+          alt="لوجو أكاديمية وحي" 
+          className="w-48 md:w-56 h-auto drop-shadow-[0_0_25px_rgba(212,175,55,0.15)]"
+        />
       </div>
 
       <h1 className="text-4xl md:text-5xl font-bold text-white mb-4 tracking-tight">
