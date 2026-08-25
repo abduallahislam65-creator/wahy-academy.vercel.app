@@ -21,25 +21,24 @@ export default function Home() {
       <div className="min-h-screen bg-royal-wall flex flex-col items-center justify-center p-4 font-cairo" dir="rtl">
         
         {/* اللوجو */}
-        <div className="flex justify-center z-10 relative">
+        <div className="flex justify-center z-10 relative z-20">
           <img 
             src="/Logo.png" 
             alt="لوجو أكاديمية وحي" 
-            className="w-56 md:w-64 h-auto drop-shadow-[0_15px_25px_rgba(0,0,0,0.6)]"
+            className="w-56 md:w-64 h-auto drop-shadow-[0_15px_25px_rgba(0,0,0,0.6)] relative z-20"
           />
         </div>
 
         {/* 
           اسم الأكاديمية: 
-          تم إضافة (py-4) و (leading-normal) لمنع قص الهمزة وحرف الياء 
-          مع تعديل (mt-[-30px]) للحفاظ على القرب من اللوجو
+          تم زيادة السحب للأعلى (mt-[-55px]) لتعويض المساحة وضم الكلمة للوجو 
         */}
-        <h1 className="mt-[-30px] text-4xl md:text-5xl font-extrabold mb-2 tracking-tight bg-gradient-to-r from-[#C5A059] via-[#F3E5AB] to-[#C5A059] text-transparent bg-clip-text z-10 relative drop-shadow-md py-4 leading-normal">
+        <h1 className="mt-[-55px] text-4xl md:text-5xl font-extrabold mb-1 tracking-tight bg-gradient-to-r from-[#C5A059] via-[#F3E5AB] to-[#C5A059] text-transparent bg-clip-text z-10 relative drop-shadow-md py-4 leading-normal">
           أكاديمية وحي
         </h1>
         
-        {/* الوصف */}
-        <p className="text-lg md:text-xl text-[#8E9BAE] mb-12 text-center max-w-lg font-semibold leading-relaxed z-10 relative">
+        {/* الوصف: تم سحبه قليلاً للأعلى أيضاً لضبط التناسق */}
+        <p className="mt-[-10px] text-lg md:text-xl text-[#8E9BAE] mb-12 text-center max-w-lg font-semibold leading-relaxed z-10 relative">
           نظام إدارة الموارد المؤسسية (ERP) المتقدم
         </p>
 
