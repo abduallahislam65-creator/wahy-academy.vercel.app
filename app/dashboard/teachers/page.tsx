@@ -3,7 +3,6 @@
 import { useState, useEffect } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
-// تهيئة الاتصال بـ Supabase
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || '',
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
@@ -14,13 +13,12 @@ export default function Teachers() {
   const [fullName, setFullName] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // جلب بيانات المعلمين عند فتح الصفحة
   useEffect(() => {
     fetchTeachers();
   }, []);
 
   const fetchTeachers = async () => {
-    const { data, error } = await supabase
+    const { data } = await supabase
       .from('teachers')
       .select('*')
       .order('created_at', { ascending: false });
@@ -28,7 +26,6 @@ export default function Teachers() {
     if (data) setTeachers(data);
   };
 
-  // دالة إضافة معلم جديد
   const handleAddTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fullName) return;
@@ -39,10 +36,10 @@ export default function Teachers() {
       .insert([{ full_name: fullName }]);
       
     if (!error) {
-      setFullName(''); // تفريغ الخانة بعد النجاح
-      fetchTeachers(); // تحديث القائمة فوراً
+      setFullName('');
+      fetchTeachers();
     } else {
-      alert('حدث خطأ أثناء الإضافة، تأكد من الصلاحيات');
+      alert('حدث خطأ أثناء الإضافة');
     }
     setLoading(false);
   };
@@ -60,7 +57,7 @@ export default function Teachers() {
       
       <div className="min-h-screen bg-royal-wall font-cairo text-white flex" dir="rtl">
         
-        {/* القائمة الجانبية */}
+        {/* القائمة الجانبية (روابط حقيقية مفعلة) */}
         <aside className="w-64 bg-[#161a22]/95 border-l border-[#232936] backdrop-blur-sm hidden md:flex flex-col">
           <div className="p-6 border-b border-[#232936] flex items-center gap-3">
             <img src="/Logo.png" alt="Wahy Academy" className="w-10 h-10 drop-shadow-[0_2px_5px_rgba(0,0,0,0.5)]" />
@@ -76,7 +73,7 @@ export default function Teachers() {
             <a href="/dashboard/teachers" className="flex items-center gap-3 bg-emerald-900/20 text-emerald-400 px-4 py-3 rounded-lg border border-emerald-900/50 font-semibold transition-colors shadow-inner">
               إدارة المعلمين
             </a>
-            <a href="#" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
+            <a href="/dashboard/schedule" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
               الجدول والجلسات
             </a>
           </nav>
@@ -90,7 +87,6 @@ export default function Teachers() {
 
           <div className="p-6 md:p-8 space-y-6 overflow-y-auto h-full pb-20">
             
-            {/* بطاقة إضافة معلم جديد */}
             <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl p-6 shadow-lg">
               <h2 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-[#C5A059]"></span>
@@ -118,7 +114,6 @@ export default function Teachers() {
               </form>
             </div>
 
-            {/* قائمة المعلمين الحاليين */}
             <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl shadow-lg overflow-hidden">
               <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50">
                 <h3 className="font-bold text-[#9BA5B5]">قائمة المعلمين المسجلين</h3>
