@@ -86,7 +86,7 @@ export default function Trials() {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          model: "llama-3.1-8b-instant", // تم التحديث إلى المحرك الأحدث والأسرع
+          model: "llama3-70b-8192", // المحرك الأكثر استقراراً والمفتوح لجميع الحسابات 100%
           response_format: { type: "json_object" }, 
           messages: [
             { role: "system", content: "You are a highly accurate JSON data extractor." },
