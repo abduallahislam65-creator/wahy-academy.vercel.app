@@ -56,7 +56,6 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
-  // 🧠 الذكاء الاصطناعي الحقيقي (محدث ومحصن)
   const handleSmartParse = async () => {
     if (!rawMessage) return alert("يرجى لصق رسالة الترايل أولاً!");
     
@@ -79,25 +78,24 @@ export default function Trials() {
         ${rawMessage}
       `;
 
-      const response = await fetch(`[https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$](https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$){apiKey}`, {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: "application/json" } // تم تصحيح الصيغة هنا
+          generationConfig: { responseMimeType: "application/json" }
         })
       });
 
       const data = await response.json();
 
-      // إذا رفض جوجل الطلب لأي سبب، نعرض السبب الحقيقي
       if (!response.ok) {
         throw new Error(data.error?.message || "خطأ غير معروف من خوادم جوجل.");
       }
 
       let extractedText = data.candidates[0].content.parts[0].text;
       
-      // 🧹 منظف ذكي: يزيل أي علامات زائدة يضعها الذكاء الاصطناعي أحياناً حول الكود
+      // المنظف الذكي
       extractedText = extractedText.replace(/```json/g, '').replace(/```/g, '').trim();
 
       const parsed = JSON.parse(extractedText);
@@ -182,8 +180,11 @@ export default function Trials() {
   return (
     <>
       <style dangerouslySetInnerHTML={{__html: `
-        @import url('[https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap](https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap)');
-        .font-cairo { font-family: 'Cairo', sans-serif; }
+        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap');
+        /* إجبار جميع العناصر داخل الكلاس على استخدام الخط الملكي */
+        .font-cairo, .font-cairo input, .font-cairo textarea, .font-cairo select, .font-cairo button { 
+          font-family: 'Cairo', sans-serif !important; 
+        }
         .bg-royal-wall { background-color: #12151c; background-image: repeating-linear-gradient(to right, transparent, transparent 80px, rgba(255, 255, 255, 0.015) 80px, rgba(255, 255, 255, 0.015) 81px), radial-gradient(circle at center top, #1a1f29 0%, #0a0c10 100%); }
       `}} />
       <div className="min-h-screen bg-royal-wall font-cairo text-white flex" dir="rtl">
