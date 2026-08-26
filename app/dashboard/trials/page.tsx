@@ -56,34 +56,33 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
-  // 🧠 الذكاء الاصطناعي (النسخة المستقرة والمحصنة ضد أخطاء المفاتيح والمسافات)
+  // 🧠 الذكاء الاصطناعي (مبسط ومطابق لنصائح المطورين في Reddit)
   const handleSmartParse = async () => {
     if (!rawMessage) return alert("يرجى لصق رسالة الترايل أولاً!");
     
     let apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY;
     if (!apiKey) return alert("مفتاح الذكاء الاصطناعي مفقود! تأكد من إضافته في Vercel.");
     
-    // إزالة أي مسافات مخفية قد تفسد الرابط
     apiKey = apiKey.trim();
-
     setLoading(true);
     
     try {
       const prompt = `
-        أنت مساعد ذكي لأكاديمية تعليمية. قم بتحليل رسالة الواتساب التالية واستخرج منها البيانات المطلوبة بدقة.
-        أجب فقط بصيغة JSON نظيفة تماماً، واستخدم هذه المفاتيح بالضبط:
-        - "studentInfo": أسماء الطلاب وأعمارهم (مثال: Ilsa 10, Zaviyar 7).
-        - "subjects": المادة أو المواد المطلوبة (مثال: قرآن وعربي وإسلاميات).
-        - "studentTime": موعد الحصة بتوقيت الطالب (مثال: 4 pm).
-        - "localTime": موعد الحصة بتوقيتنا/بتوقيت مصر (مثال: 12 صباحا).
-        - "teacherName": اسم المعلم أو المعلمة المذكور في الرسالة. إذا لم يُذكر، اتركه فارغاً.
+أنت مساعد ذكي لأكاديمية تعليمية. قم بتحليل رسالة الواتساب التالية واستخرج منها البيانات المطلوبة بدقة.
+أجب فقط بصيغة JSON نظيفة تماماً، ولا تكتب أي كلمة أخرى قبل أو بعد الأقواس { }. 
+استخدم هذه المفاتيح بالضبط:
+- "studentInfo": أسماء الطلاب وأعمارهم (مثال: Ilsa 10, Zaviyar 7).
+- "subjects": المادة أو المواد المطلوبة (مثال: قرآن وعربي وإسلاميات).
+- "studentTime": موعد الحصة بتوقيت الطالب (مثال: 4 pm).
+- "localTime": موعد الحصة بتوقيتنا/بتوقيت مصر (مثال: 12 صباحا).
+- "teacherName": اسم المعلم أو المعلمة المذكور في الرسالة. إذا لم يُذكر، اتركه فارغاً.
 
-        نص الرسالة:
-        ${rawMessage}
+نص الرسالة:
+${rawMessage}
       `;
 
-      // استخدام الإصدار المستقر v1 مع محرك gemini-1.5-flash السريع جداً، بدون أي قيود تعيق الطلب
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
+      // الطلب الأنظف والأكثر استقراراً v1beta + gemini-1.5-flash + بدون قيود معقدة
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -94,13 +93,18 @@ export default function Trials() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error?.message || "تم رفض الطلب من جوجل. يرجى التأكد من المفتاح.");
+        throw new Error(data.error?.message || "تم رفض الطلب من جوجل.");
       }
 
       let extractedText = data.candidates[0].content.parts[0].text;
       
-      // المنظف الذكي: يزيل أي علامات زائدة يضعها الذكاء الاصطناعي 
+      // المنظف الشامل (يعزل الـ JSON عن أي شوائب قد يرسلها الموديل)
       extractedText = extractedText.replace(/```json/gi, '').replace(/```/g, '').trim();
+      const startIndex = extractedText.indexOf('{');
+      const endIndex = extractedText.lastIndexOf('}');
+      if (startIndex !== -1 && endIndex !== -1) {
+        extractedText = extractedText.substring(startIndex, endIndex + 1);
+      }
 
       const parsed = JSON.parse(extractedText);
 
@@ -109,7 +113,6 @@ export default function Trials() {
       setStudentTime(parsed.studentTime || "");
       setLocalTime(parsed.localTime || "");
 
-      // التعرف التلقائي على المعلم
       if (parsed.teacherName) {
         const matched = teachers.find(t => 
           t.full_name.includes(parsed.teacherName) || parsed.teacherName.includes(t.full_name.split(' ')[0])
