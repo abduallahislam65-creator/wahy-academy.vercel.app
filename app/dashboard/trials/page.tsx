@@ -56,63 +56,65 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
-  // 🧠 الذكاء الاصطناعي (مبسط ومطابق لنصائح المطورين في Reddit)
+  // 🧠 الذكاء الاصطناعي الجبار باستخدام محرك Groq (Llama 3)
   const handleSmartParse = async () => {
     if (!rawMessage) return alert("يرجى لصق رسالة الترايل أولاً!");
     
-    let apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY;
-    if (!apiKey) return alert("مفتاح الذكاء الاصطناعي مفقود! تأكد من إضافته في Vercel.");
+    // سحب مفتاح Groq من Vercel
+    let apiKey = process.env.NEXT_PUBLIC_GROQ_API_KEY;
+    if (!apiKey) return alert("مفتاح Groq مفقود! تأكد من إضافته في Vercel باسم NEXT_PUBLIC_GROQ_API_KEY");
     
     apiKey = apiKey.trim();
     setLoading(true);
     
     try {
       const prompt = `
-أنت مساعد ذكي لأكاديمية تعليمية. قم بتحليل رسالة الواتساب التالية واستخرج منها البيانات المطلوبة بدقة.
-أجب فقط بصيغة JSON نظيفة تماماً، ولا تكتب أي كلمة أخرى قبل أو بعد الأقواس { }. 
-استخدم هذه المفاتيح بالضبط:
-- "studentInfo": أسماء الطلاب وأعمارهم (مثال: Ilsa 10, Zaviyar 7).
-- "subjects": المادة أو المواد المطلوبة (مثال: قرآن وعربي وإسلاميات).
-- "studentTime": موعد الحصة بتوقيت الطالب (مثال: 4 pm).
-- "localTime": موعد الحصة بتوقيتنا/بتوقيت مصر (مثال: 12 صباحا).
-- "teacherName": اسم المعلم أو المعلمة المذكور في الرسالة. إذا لم يُذكر، اتركه فارغاً.
+        أنت مساعد ذكي لأكاديمية تعليمية. استخرج البيانات التالية من رسالة الواتساب بدقة.
+        يجب أن يكون الرد بصيغة JSON فقط، باستخدام المفاتيح التالية:
+        - "studentInfo": أسماء الطلاب وأعمارهم (مثال: Ilsa 10, Zaviyar 7).
+        - "subjects": المادة المطلوبة (مثال: قرآن وعربي وإسلاميات).
+        - "studentTime": موعد الحصة بتوقيت الطالب (مثال: 4 pm).
+        - "localTime": موعد الحصة بتوقيتنا (مثال: 12 صباحا).
+        - "teacherName": اسم المعلم المذكور في الرسالة. (إذا لم يذكر اتركه فارغاً).
 
-نص الرسالة:
-${rawMessage}
+        نص الرسالة:
+        ${rawMessage}
       `;
 
-      // الطلب الأنظف والأكثر استقراراً v1beta + gemini-1.5-flash + بدون قيود معقدة
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+      // الاتصال بصاروخ Groq بموديل Llama 3
+      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json"
+        },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }]
+          model: "llama3-8b-8192", // أسرع موديل لتحليل النصوص
+          response_format: { type: "json_object" }, // إجبار الموديل على إرجاع JSON سليم 100%
+          messages: [
+            { role: "system", content: "You are a highly accurate JSON data extractor." },
+            { role: "user", content: prompt }
+          ]
         })
       });
 
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error?.message || "تم رفض الطلب من جوجل.");
+        throw new Error(data.error?.message || "تم رفض الطلب من خوادم Groq.");
       }
 
-      let extractedText = data.candidates[0].content.parts[0].text;
-      
-      // المنظف الشامل (يعزل الـ JSON عن أي شوائب قد يرسلها الموديل)
-      extractedText = extractedText.replace(/```json/gi, '').replace(/```/g, '').trim();
-      const startIndex = extractedText.indexOf('{');
-      const endIndex = extractedText.lastIndexOf('}');
-      if (startIndex !== -1 && endIndex !== -1) {
-        extractedText = extractedText.substring(startIndex, endIndex + 1);
-      }
-
+      // استخراج الرد
+      const extractedText = data.choices[0].message.content;
       const parsed = JSON.parse(extractedText);
 
+      // تعبئة الخانات
       setStudentInfo(parsed.studentInfo || "");
       setSubjects(parsed.subjects || "");
       setStudentTime(parsed.studentTime || "");
       setLocalTime(parsed.localTime || "");
 
+      // التعرف التلقائي على المعلم
       if (parsed.teacherName) {
         const matched = teachers.find(t => 
           t.full_name.includes(parsed.teacherName) || parsed.teacherName.includes(t.full_name.split(' ')[0])
@@ -228,7 +230,7 @@ ${rawMessage}
             <div className="bg-gradient-to-r from-[#161a22] to-[#1b212b] border border-blue-900/50 rounded-xl p-6 shadow-[0_0_15px_rgba(59,130,246,0.1)] relative overflow-hidden">
               <div className="absolute top-0 right-0 w-1.5 h-full bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.5)]"></div>
               <h2 className="text-lg font-bold text-blue-400 mb-3 flex items-center gap-2">
-                🤖 المحلل الذكي (النسخ واللصق)
+                🤖 المحلل الذكي (Groq/Llama3)
               </h2>
               <div className="flex flex-col md:flex-row gap-4">
                 <textarea 
@@ -238,8 +240,8 @@ ${rawMessage}
                   className="w-full h-24 bg-[#0d1015] border border-[#232936] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-blue-500 resize-none text-sm leading-relaxed"
                 />
                 <button type="button" onClick={handleSmartParse} disabled={loading} className="md:w-32 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 font-bold rounded-lg transition-colors flex flex-col items-center justify-center gap-1 p-2">
-                  <span className="text-2xl">✨</span>
-                  <span>{loading ? 'يقرأ...' : 'تحليل النص'}</span>
+                  <span className="text-2xl">⚡</span>
+                  <span>{loading ? 'يقرأ...' : 'تحليل سريع'}</span>
                 </button>
               </div>
             </div>
