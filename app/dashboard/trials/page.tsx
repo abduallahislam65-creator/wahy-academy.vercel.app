@@ -33,14 +33,13 @@ export default function Trials() {
   const [subscriptionDate, setSubscriptionDate] = useState(new Date().toISOString().split('T')[0]);
   const [accountMessage, setAccountMessage] = useState('');
 
-  // 1️⃣ جلب البيانات الأولية
   useEffect(() => {
     checkUserRole();
     fetchTeachers();
     fetchTrials();
   }, []);
 
-  // 2️⃣ السحر الجديد: حساب التاريخ تلقائياً بناءً على اليوم المختار
+  // حساب التاريخ تلقائياً بناءً على اليوم المختار (لتسجيله في الداتا)
   useEffect(() => {
     if (!trialDay) return;
 
@@ -50,7 +49,6 @@ export default function Trials() {
     if (trialDay === 'غدًا') {
       targetDate.setDate(today.getDate() + 1);
     } else if (trialDay !== 'اليوم') {
-      // خريطة أيام الأسبوع للبرمجة (0 = الأحد، 6 = السبت)
       const daysMap: { [key: string]: number } = {
         'الأحد': 0, 'الإثنين': 1, 'الثلاثاء': 2, 'الأربعاء': 3,
         'الخميس': 4, 'الجمعة': 5, 'السبت': 6
@@ -60,21 +58,17 @@ export default function Trials() {
       if (targetDayNum !== undefined) {
         const currentDayNum = today.getDay();
         let daysToAdd = (targetDayNum - currentDayNum + 7) % 7;
-        
-        // إذا كان اليوم هو نفس اليوم المختار (لكن لم يختر "اليوم")، نفترض أنه يقصد الأسبوع القادم
         if (daysToAdd === 0) daysToAdd = 7; 
-        
         targetDate.setDate(today.getDate() + daysToAdd);
       }
     }
 
-    // تحويل التاريخ إلى صيغة يقبلها التقويم YYYY-MM-DD
     const yyyy = targetDate.getFullYear();
     const mm = String(targetDate.getMonth() + 1).padStart(2, '0');
     const dd = String(targetDate.getDate()).padStart(2, '0');
     
     setTrialDate(`${yyyy}-${mm}-${dd}`);
-  }, [trialDay]); // هذه الدالة تعمل فوراً عند تغير اليوم
+  }, [trialDay]); 
 
   const checkUserRole = async () => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -94,7 +88,6 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
-  // 🧠 الذكاء الاصطناعي
   const handleSmartParse = async () => {
     if (!rawMessage) return alert("يرجى لصق رسالة الترايل أولاً!");
     
@@ -149,7 +142,6 @@ export default function Trials() {
       setStudentTime(parsed.studentTime || "");
       setLocalTime(parsed.localTime || "");
       
-      // هنا عندما يستخرج الذكاء الاصطناعي اليوم، ستعمل الدالة السحرية لتغيير التاريخ فوراً
       if (parsed.trialDay) {
         setTrialDay(parsed.trialDay);
       }
@@ -178,11 +170,12 @@ export default function Trials() {
     const uniqueId = `TR-${Date.now()}`; 
     const selectedTeacher = teachers.find(t => t.id === teacherId);
 
+    // 💾 هنا يتم تسجيل التاريخ الدقيق (trial_date) في قاعدة البيانات بسلاسة
     const { error } = await supabase.from('trials').insert([{ 
       id: uniqueId, 
       student_name: studentInfo,
       teacher_id: teacherId, 
-      trial_date: trialDate, // نستخدم التاريخ الجاهز من التقويم
+      trial_date: trialDate,
       status: 'pending' 
     }]);
 
@@ -204,6 +197,7 @@ export default function Trials() {
 
       const enDay = translateDay(trialDay);
 
+      // ✉️ الرسائل الآن نظيفة وطبيعية وتعتمد على "اليوم" فقط بدون تاريخ رقمي
       const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${studentInfo}\nالمادة: ${subjects}\nيوم الحصة: ${trialDay}\nالموعد بتوقيت الطالب: ${studentTime}\nالموعد بتوقيتنا: ${localTime}\nبالتوفيق!`;
       const familyMsg = `You have been scheduled with teacher ${selectedTeacher?.full_name}, and your session is ${enDay}, in shaa Allah, at ${studentTime} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n[Zoom Link Here]`;
       
@@ -254,12 +248,13 @@ export default function Trials() {
         
         input[type="date"] { color-scheme: dark; }
         input[type="date"]::-webkit-calendar-picker-indicator {
-          filter: invert(1);
           cursor: pointer;
           opacity: 0.8;
           transition: 0.2s;
         }
-        input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
+        input[type="date"]::-webkit-calendar-picker-indicator:hover { 
+          opacity: 1; 
+        }
       `}} />
       <div className="min-h-screen bg-royal-wall font-cairo text-white flex" dir="rtl">
         
@@ -348,7 +343,7 @@ export default function Trials() {
                 </div>
                 <div className="col-span-1">
                   <label className="block text-[#9BA5B5] text-sm font-bold mb-2">تاريخ النظام (دقيق 100%)</label>
-                  <input type="date" value={trialDate} onChange={(e) => setTrialDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" />
+                  <input type="date" lang="en-GB" value={trialDate} onChange={(e) => setTrialDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" />
                 </div>
                 <div className="col-span-1">
                   <label className="block text-[#9BA5B5] text-sm font-bold mb-2">توقيت الطالب (مثال: 4 pm)</label>
