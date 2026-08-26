@@ -32,11 +32,10 @@ export default function Home() {
             />
           </div>
 
-          {/* اسم الأكاديمية الصافي */}
-          <h1 className="mt-[-30px] text-3xl md:text-4xl font-extrabold tracking-tight bg-gradient-to-r from-[#C5A059] via-[#F3E5AB] to-[#C5A059] text-transparent bg-clip-text drop-shadow-md">
+        {/* اسم الأكاديمية الصافي - بخط منسق وغير مضغوط */}
+          <h1 className="text-3xl md:text-4xl font-extrabold bg-gradient-to-r from-[#C5A059] via-[#F3E5AB] to-[#C5A059] text-transparent bg-clip-text drop-shadow-md py-1">
             أكاديمية وحي
           </h1>
-
           {/* لوحة إعلانات وتعاميم الإدارة (المساحة المستغلة بذكاء) */}
           <div className="bg-[#161a22]/95 border border-[#C5A059]/30 rounded-2xl p-6 shadow-2xl space-y-4 backdrop-blur-md text-right relative overflow-hidden">
             <div className="absolute top-0 right-0 w-1.5 h-full bg-[#C5A059]"></div>
