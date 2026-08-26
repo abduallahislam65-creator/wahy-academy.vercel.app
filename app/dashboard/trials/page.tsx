@@ -15,7 +15,6 @@ export default function Trials() {
   const [teachers, setTeachers] = useState<any[]>([]);
   const [isMaster, setIsMaster] = useState(false);
 
-  // متغيرات إضافة الترايل
   const [rawMessage, setRawMessage] = useState('');
   const [studentInfo, setStudentInfo] = useState(''); 
   const [subjects, setSubjects] = useState(''); 
@@ -26,7 +25,6 @@ export default function Trials() {
   const [loading, setLoading] = useState(false);
   const [generatedMessages, setGeneratedMessages] = useState<any>(null);
 
-  // متغيرات نافذة (تأكيد الاشتراك والحسابات)
   const [subscribingTrial, setSubscribingTrial] = useState<any>(null);
   const [sessionsCount, setSessionsCount] = useState('');
   const [sessionDuration, setSessionDuration] = useState('30');
@@ -58,18 +56,64 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
+  // 🧠 الذكاء الاصطناعي الحقيقي (Gemini API)
   const handleSmartParse = async () => {
     if (!rawMessage) return alert("يرجى لصق رسالة الترايل أولاً!");
+    
+    const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY;
+    if (!apiKey) return alert("مفتاح الذكاء الاصطناعي مفقود! تأكد من إضافته في Vercel.");
+
     setLoading(true);
-    // محاكاة مؤقتة لحين ربط الـ API
-    setTimeout(() => {
-      setStudentInfo("Ilsa 10, Zaviyar 7");
-      setSubjects("اللغة العربية والقرآن والإسلاميك");
-      setStudentTime("4 pm");
-      setLocalTime("12 صباحا");
-      setLoading(false);
-      alert("🤖 تم تحليل النص! راجع البيانات وعدل ما يلزم ثم اضغط حجز.");
-    }, 1000);
+    
+    try {
+      // هندسة الأوامر (Prompt Engineering) الدقيقة
+      const prompt = `
+        أنت مساعد ذكي لأكاديمية تعليمية. قم بتحليل رسالة الواتساب التالية واستخرج منها البيانات المطلوبة بدقة.
+        أعد النتيجة بصيغة JSON فقط، بدون أي نصوص إضافية، بحيث تحتوي على هذه المفاتيح:
+        - "studentInfo": أسماء الطلاب وأعمارهم (مثال: Ilsa 10, Zaviyar 7).
+        - "subjects": المادة أو المواد المطلوبة (مثال: قرآن وعربي وإسلاميات).
+        - "studentTime": موعد الحصة بتوقيت الطالب (مثال: 4 pm).
+        - "localTime": موعد الحصة بتوقيتنا/بتوقيت مصر (مثال: 12 صباحا).
+        - "teacherName": اسم المعلم أو المعلمة المذكور في الرسالة. إذا لم يُذكر، اتركه فارغاً.
+
+        نص الرسالة:
+        ${rawMessage}
+      `;
+
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { response_mime_type: "application/json" } // إجبار الموديل على إرجاع JSON نظيف
+        })
+      });
+
+      const data = await response.json();
+      const extractedText = data.candidates[0].content.parts[0].text;
+      const parsed = JSON.parse(extractedText);
+
+      // تعبئة الخانات أوتوماتيكياً
+      setStudentInfo(parsed.studentInfo || "");
+      setSubjects(parsed.subjects || "");
+      setStudentTime(parsed.studentTime || "");
+      setLocalTime(parsed.localTime || "");
+
+      // محاولة التعرف على المعلم من القائمة وربطه
+      if (parsed.teacherName) {
+        const matched = teachers.find(t => 
+          t.full_name.includes(parsed.teacherName) || parsed.teacherName.includes(t.full_name.split(' ')[0])
+        );
+        if (matched) setTeacherId(matched.id);
+      }
+
+      alert("🤖 تم تحليل النص وذكاء الاصطناعي قام بملء الخانات بنجاح!");
+    } catch (error) {
+      console.error(error);
+      alert("حدث خطأ أثناء الاتصال بالذكاء الاصطناعي، يرجى المحاولة مرة أخرى.");
+    }
+    
+    setLoading(false);
   };
 
   const handleAddTrial = async (e: React.FormEvent) => {
@@ -89,10 +133,7 @@ export default function Trials() {
     }]);
 
     if (!error) {
-      // رسالة المعلم (مرنة تقبل الإنجليزي والعربي)
       const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${studentInfo}\nالمادة: ${subjects}\nالموعد بتوقيت الطالب: ${studentTime}\nالموعد بتوقيتنا: ${localTime}\nبالتوفيق!`;
-      
-      // رسالة الأسرة (إنجليزية 100% كما طلبت)
       const familyMsg = `You have been scheduled with teacher ${selectedTeacher?.full_name}, and your session is today, in shaa Allah, at ${studentTime} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n[Zoom Link Here]`;
       
       setGeneratedMessages({ teacherMsg, familyMsg });
@@ -101,22 +142,19 @@ export default function Trials() {
     setLoading(false);
   };
 
-  // دالة تحويل الترايل إلى اشتراك ناجح وتوليد رسالة الحسابات
   const handleConfirmSubscription = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sessionsCount || !hourlyRate) return alert('يرجى إكمال التفاصيل المالية');
     
-    // 1. تحديث حالة الترايل في قاعدة البيانات إلى success
     await supabase.from('trials').update({ status: 'success' }).eq('id', subscribingTrial.id);
     
-    // 2. توليد رسالة الحسابات بالصيغة المطلوبة تماماً
     const msg = `🍀 اسم الأسرة:  ${subscribingTrial.student_name}\n🍀 اسم المعلم : ${subscribingTrial.teachers?.full_name}\n🍀 عدد الحصص :  ${sessionsCount}(شهري)\n🍀 مدة كل حصة : ${sessionDuration} دقيقة\n🍀 سعر الساعه : ${hourlyRate}\n🍀  تاريخ الاشتراك : ${new Date(subscriptionDate).toLocaleDateString('en-GB')}`;
     
     setAccountMessage(msg);
-    fetchTrials(); // تحديث الجدول ليعكس الحالة الجديدة
+    setSubscribingTrial(null);
+    fetchTrials(); 
   };
 
-  // دالة تحويل الترايل إلى فاشل
   const handleFailTrial = async (trialId: string) => {
     if(confirm('هل أنت متأكد أن الترايل لم ينجح؟')) {
       await supabase.from('trials').update({ status: 'failed' }).eq('id', trialId);
@@ -227,7 +265,6 @@ export default function Trials() {
               </form>
             </div>
 
-            {/* رسائل ما قبل الترايل (المعلم والأسرة فقط) */}
             {generatedMessages && (
               <div className="bg-[#1b212b] border border-emerald-900/50 rounded-xl p-6 shadow-xl animate-fade-in-up">
                 <h2 className="text-lg font-bold text-emerald-400 mb-4 border-b border-emerald-900/30 pb-2">
@@ -252,7 +289,6 @@ export default function Trials() {
               </div>
             )}
 
-            {/* 🍀 نافذة إدخال بيانات الاشتراك (تظهر عند الضغط على نجح واشترك) */}
             {subscribingTrial && (
               <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
                 <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.3)]">
@@ -290,7 +326,6 @@ export default function Trials() {
               </div>
             )}
 
-            {/* عرض فورم الحسابات الجاهز */}
             {accountMessage && (
               <div className="bg-[#1b212b] border border-[#C5A059]/50 rounded-xl p-6 shadow-xl animate-fade-in-up">
                 <h3 className="text-sm font-bold text-[#C5A059] mb-2 flex justify-between">
@@ -301,7 +336,6 @@ export default function Trials() {
               </div>
             )}
 
-            {/* سجل الترايلات وتحديث الحالة */}
             <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl shadow-lg overflow-hidden">
               <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
                 <h3 className="font-bold text-[#9BA5B5]">سجل الترايلات وتأكيد الاشتراك</h3>
