@@ -22,11 +22,9 @@ export default function UsersMasterRoom() {
     forceMasterAccess();
   }, []);
 
-  // كود طوارئ لضمان دخولك كمدير عام فوراً
   const forceMasterAccess = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-      // نتحقق إن كان مسجلاً في profiles، وإن لم يكن نسجله كـ master فوراً
       const { data } = await supabase.from('profiles').select('*').eq('id', user.id).single();
       
       if (!data) {
@@ -80,26 +78,42 @@ export default function UsersMasterRoom() {
       
       <div className="min-h-screen bg-royal-wall font-cairo text-white flex" dir="rtl">
         
-        {/* القائمة الجانبية */}
+        {/* القائمة الجانبية الذكية (تظهر زر الماستر للمدير فقط) */}
         <aside className="w-64 bg-[#161a22]/95 border-l border-[#232936] backdrop-blur-sm hidden md:flex flex-col">
           <div className="p-6 border-b border-[#232936] flex items-center gap-3">
             <img src="/Logo.png" alt="Wahy Academy" className="w-10 h-10 drop-shadow-[0_2px_5px_rgba(0,0,0,0.5)]" />
             <h2 className="text-xl font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">أكاديمية وحي</h2>
           </div>
-          <nav className="flex-1 p-4 space-y-2">
-            <a href="/dashboard" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">الرئيسية</a>
-            <a href="/dashboard/students" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">إدارة الطلاب</a>
-            <a href="/dashboard/teachers" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">إدارة المعلمين</a>
-            <a href="/dashboard/trials" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">الحصص التجريبية</a>
-            <a href="/dashboard/schedule" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">الجدول والمراسلة</a>
-            <a href="/dashboard/users" className="flex items-center gap-3 bg-red-900/20 text-red-400 px-4 py-3 rounded-lg border border-red-900/50 font-semibold transition-colors shadow-inner mt-8">إدارة الصلاحيات (ماستر) 👑</a>
+          <nav className="flex-1 p-4 space-y-2 overflow-y-auto">
+            <a href="/dashboard" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
+              الرئيسية
+            </a>
+            <a href="/dashboard/students" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
+              إدارة الطلاب
+            </a>
+            <a href="/dashboard/teachers" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
+              إدارة المعلمين
+            </a>
+            <a href="/dashboard/trials" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
+              الحصص التجريبية
+            </a>
+            <a href="/dashboard/schedule" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
+              الجدول والمراسلة
+            </a>
+            
+            {/* شرط برمجي صاروخي: يظهر هذا الزر حصرياً إذا كان المستخدم هو المدير (Master) */}
+            {isMaster && (
+              <a href="/dashboard/users" className="flex items-center gap-3 bg-red-900/20 text-red-400 px-4 py-3 rounded-lg border border-red-900/50 font-semibold transition-colors shadow-inner mt-6">
+                👑 إدارة الصلاحيات (ماستر)
+              </a>
+            )}
           </nav>
         </aside>
 
         {/* المحتوى الرئيسي */}
         <main className="flex-1 flex flex-col z-10 relative h-screen overflow-hidden">
           <header className="bg-[#161a22]/80 backdrop-blur-md border-b border-[#232936] p-4 flex justify-between items-center shadow-md">
-            <h1 className="text-xl font-bold text-gray-200">الغرفة السرية: إدارة الحسابات والصلاحيات</h1>
+            <h1 className="text-xl font-bold text-gray-200">إدارة الحسابات والصلاحيات التنفيذية</h1>
           </header>
 
           <div className="p-6 md:p-8 space-y-6 overflow-y-auto h-full pb-20">
