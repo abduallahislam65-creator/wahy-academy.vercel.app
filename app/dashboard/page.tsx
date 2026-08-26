@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { createClient } from '@supabase/supabase-js';
+import { useRouter } from 'next/navigation';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || '',
@@ -9,6 +10,7 @@ const supabase = createClient(
 );
 
 export default function Dashboard() {
+  const router = useRouter();
   const [stats, setStats] = useState({ students: 0, teachers: 0, trials: 0 });
   const [loading, setLoading] = useState(true);
   const [isMaster, setIsMaster] = useState(false);
@@ -42,6 +44,11 @@ export default function Dashboard() {
     setLoading(false);
   };
 
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    router.push('/');
+  };
+
   return (
     <>
       <style dangerouslySetInnerHTML={{__html: `
@@ -55,37 +62,45 @@ export default function Dashboard() {
       
       <div className="min-h-screen bg-royal-wall font-cairo text-white flex" dir="rtl">
         
-        {/* القائمة الجانبية الذكية */}
-        <aside className="w-64 bg-[#161a22]/95 border-l border-[#232936] backdrop-blur-sm hidden md:flex flex-col">
-          <div className="p-6 border-b border-[#232936] flex items-center gap-3">
-            <img src="/Logo.png" alt="Wahy Academy" className="w-10 h-10 drop-shadow-[0_2px_5px_rgba(0,0,0,0.5)]" />
-            <h2 className="text-xl font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">أكاديمية وحي</h2>
-          </div>
-          
-          <nav className="flex-1 p-4 space-y-2 overflow-y-auto">
-            <a href="/dashboard" className="flex items-center gap-3 bg-emerald-900/20 text-emerald-400 px-4 py-3 rounded-lg border border-emerald-900/50 font-semibold transition-colors shadow-inner">
-              الرئيسية
-            </a>
-            <a href="/dashboard/students" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
-              إدارة الطلاب
-            </a>
-            <a href="/dashboard/teachers" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
-              إدارة المعلمين
-            </a>
-            <a href="/dashboard/trials" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
-              الحصص التجريبية
-            </a>
-            <a href="/dashboard/schedule" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
-              الجدول والمراسلة
-            </a>
-
-            {/* زر الغرفة السرية يظهر للمدير (Master) فقط */}
-            {isMaster && (
-              <a href="/dashboard/users" className="flex items-center gap-3 bg-red-900/20 text-red-400 px-4 py-3 rounded-lg border border-red-900/50 font-semibold transition-colors shadow-inner mt-6">
-                👑 إدارة الصلاحيات (ماستر)
+        {/* القائمة الجانبية الموحدة مع زر الخروج الدائم */}
+        <aside className="w-64 bg-[#161a22]/95 border-l border-[#232936] backdrop-blur-sm hidden md:flex flex-col justify-between">
+          <div>
+            <div className="p-6 border-b border-[#232936] flex items-center gap-3">
+              <h2 className="text-xl font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">أكاديمية وحي</h2>
+            </div>
+            
+            <nav className="p-4 space-y-2">
+              <a href="/dashboard" className="flex items-center gap-3 bg-emerald-900/20 text-emerald-400 px-4 py-3 rounded-lg border border-emerald-900/50 font-semibold shadow-inner">
+                الرئيسية
               </a>
-            )}
-          </nav>
+              <a href="/dashboard/students" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
+                إدارة الطلاب
+              </a>
+              <a href="/dashboard/teachers" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
+                إدارة المعلمين
+              </a>
+              <a href="/dashboard/trials" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
+                الحصص التجريبية
+              </a>
+              <a href="/dashboard/schedule" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
+                الجدول والمراسلة
+              </a>
+
+              {/* زر الغرفة السرية يظهر للمدير (Master) فقط */}
+              {isMaster && (
+                <a href="/dashboard/users" className="flex items-center gap-3 bg-red-900/20 text-red-400 px-4 py-3 rounded-lg border border-red-900/50 font-semibold transition-colors shadow-inner mt-4">
+                  👑 إدارة الصلاحيات (ماستر)
+                </a>
+              )}
+            </nav>
+          </div>
+
+          {/* زر تسجيل الخروج في أسفل القائمة الجانبية */}
+          <div className="p-4 border-t border-[#232936]">
+            <button onClick={handleLogout} className="w-full bg-red-600/10 hover:bg-red-600/20 text-red-400 border border-red-600/30 font-bold px-4 py-3 rounded-xl transition-colors flex items-center justify-center gap-2">
+              تسجيل خروج 🚪
+            </button>
+          </div>
         </aside>
 
         {/* المحتوى الرئيسي */}
