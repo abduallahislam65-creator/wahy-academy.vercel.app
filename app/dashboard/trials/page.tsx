@@ -56,6 +56,7 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
+  // 🧠 الذكاء الاصطناعي (النموذج المجاني السريع groq/compound-mini)
   const handleSmartParse = async () => {
     if (!rawMessage) return alert("يرجى لصق رسالة الترايل أولاً!");
     
@@ -86,7 +87,7 @@ export default function Trials() {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          model: "llama3-70b-8192", // المحرك الأكثر استقراراً والمفتوح لجميع الحسابات 100%
+          model: "groq/compound-mini", // النموذج المجاني والمستقر والسريع بناءً على الوثائق
           response_format: { type: "json_object" }, 
           messages: [
             { role: "system", content: "You are a highly accurate JSON data extractor." },
@@ -224,7 +225,7 @@ export default function Trials() {
             <div className="bg-gradient-to-r from-[#161a22] to-[#1b212b] border border-blue-900/50 rounded-xl p-6 shadow-[0_0_15px_rgba(59,130,246,0.1)] relative overflow-hidden">
               <div className="absolute top-0 right-0 w-1.5 h-full bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.5)]"></div>
               <h2 className="text-lg font-bold text-blue-400 mb-3 flex items-center gap-2">
-                🤖 المحلل الذكي (Groq/Llama3)
+                🤖 المحلل الذكي (Groq Systems)
               </h2>
               <div className="flex flex-col md:flex-row gap-4">
                 <textarea 
