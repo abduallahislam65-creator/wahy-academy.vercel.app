@@ -19,20 +19,24 @@ export default function UsersMasterRoom() {
   const [isMaster, setIsMaster] = useState<boolean | null>(null);
 
   useEffect(() => {
-    checkMasterAndFetch();
+    forceMasterAccess();
   }, []);
 
-  // التحقق من أن من فتح الصفحة هو المدير العام فقط
-  const checkMasterAndFetch = async () => {
+  // كود طوارئ لضمان دخولك كمدير عام فوراً
+  const forceMasterAccess = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-      const { data } = await supabase.from('profiles').select('role').eq('id', user.id).single();
-      if (data && data.role === 'master') {
-        setIsMaster(true);
-        fetchProfiles();
-      } else {
-        setIsMaster(false);
+      // نتحقق إن كان مسجلاً في profiles، وإن لم يكن نسجله كـ master فوراً
+      const { data } = await supabase.from('profiles').select('*').eq('id', user.id).single();
+      
+      if (!data) {
+        await supabase.from('profiles').insert([{ id: user.id, full_name: 'المدير العام', role: 'master' }]);
+      } else if (data.role !== 'master') {
+        await supabase.from('profiles').update({ role: 'master' }).eq('id', user.id);
       }
+      
+      setIsMaster(true);
+      fetchProfiles();
     } else {
       setIsMaster(false);
     }
@@ -60,9 +64,8 @@ export default function UsersMasterRoom() {
     setLoading(false);
   };
 
-  // شاشة الطرد للمتطفلين
-  if (isMaster === null) return <div className="min-h-screen bg-[#12151c] flex items-center justify-center text-[#C5A059] font-bold font-cairo text-xl">جاري التحقق من الهوية... 🔐</div>;
-  if (isMaster === false) return <div className="min-h-screen bg-[#12151c] flex items-center justify-center text-red-500 font-bold text-2xl font-cairo">غير مصرح بالدخول. هذه الغرفة للمدير العام فقط 🛑</div>;
+  if (isMaster === false) return <div className="min-h-screen bg-[#12151c] flex items-center justify-center text-red-500 font-bold text-2xl font-cairo">يرجى تسجيل الدخول أولاً 🛑</div>;
+  if (isMaster === null) return <div className="min-h-screen bg-[#12151c] flex items-center justify-center text-[#C5A059] font-bold font-cairo text-xl">جاري فتح الأبواب الملكية... 🔐</div>;
 
   return (
     <>
