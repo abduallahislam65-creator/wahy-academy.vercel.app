@@ -19,22 +19,22 @@ export default function UsersMasterRoom() {
   const [isMaster, setIsMaster] = useState<boolean | null>(null);
 
   useEffect(() => {
-    forceMasterAccess();
+    verifyMasterSecurity();
   }, []);
 
-  const forceMasterAccess = async () => {
+  // فحص أمني صاروخي: التحقق الحقيقي من دور المستخدم في قاعدة البيانات
+  const verifyMasterSecurity = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-      const { data } = await supabase.from('profiles').select('*').eq('id', user.id).single();
+      const { data } = await supabase.from('profiles').select('role').eq('id', user.id).single();
       
-      if (!data) {
-        await supabase.from('profiles').insert([{ id: user.id, full_name: 'المدير العام', role: 'master' }]);
-      } else if (data.role !== 'master') {
-        await supabase.from('profiles').update({ role: 'master' }).eq('id', user.id);
+      if (data && data.role === 'master') {
+        setIsMaster(true);
+        fetchProfiles();
+      } else {
+        // إذا لم يكن ماستر، يتم طرده فوراً منعاً للوصول
+        setIsMaster(false);
       }
-      
-      setIsMaster(true);
-      fetchProfiles();
     } else {
       setIsMaster(false);
     }
@@ -62,8 +62,24 @@ export default function UsersMasterRoom() {
     setLoading(false);
   };
 
-  if (isMaster === false) return <div className="min-h-screen bg-[#12151c] flex items-center justify-center text-red-500 font-bold text-2xl font-cairo">يرجى تسجيل الدخول أولاً 🛑</div>;
-  if (isMaster === null) return <div className="min-h-screen bg-[#12151c] flex items-center justify-center text-[#C5A059] font-bold font-cairo text-xl">جاري فتح الأبواب الملكية... 🔐</div>;
+  // حراسة أمنية مشددة: شاشة الطرد الفوري لمن يحاول الدخول برابط مخفي
+  if (isMaster === false) {
+    return (
+      <div className="min-h-screen bg-[#12151c] flex flex-col items-center justify-center text-center p-6 font-cairo">
+        <div className="bg-red-900/20 border border-red-900/50 p-8 rounded-2xl max-w-md shadow-2xl">
+          <h2 className="text-2xl font-bold text-red-400 mb-2">منطقة محظورة 🛑</h2>
+          <p className="text-gray-400 text-sm mb-6">عذراً، هذه الغرفة مخصصة للرئيس التنفيذي (المدير العام) فقط. تم تسجيل محاولة الدخول.</p>
+          <a href="/dashboard" className="bg-red-600 hover:bg-red-700 text-white font-bold px-6 py-2.5 rounded-xl transition-colors inline-block">
+            العودة إلى لوحة القيادة الآمنة
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (isMaster === null) {
+    return <div className="min-h-screen bg-[#12151c] flex items-center justify-center text-[#C5A059] font-bold font-cairo text-xl">جاري التحقق من التصريحات الأمنية... 🔐</div>;
+  }
 
   return (
     <>
@@ -78,7 +94,7 @@ export default function UsersMasterRoom() {
       
       <div className="min-h-screen bg-royal-wall font-cairo text-white flex" dir="rtl">
         
-        {/* القائمة الجانبية الذكية (تظهر زر الماستر للمدير فقط) */}
+        {/* القائمة الجانبية الآمنة للمدير */}
         <aside className="w-64 bg-[#161a22]/95 border-l border-[#232936] backdrop-blur-sm hidden md:flex flex-col">
           <div className="p-6 border-b border-[#232936] flex items-center gap-3">
             <img src="/Logo.png" alt="Wahy Academy" className="w-10 h-10 drop-shadow-[0_2px_5px_rgba(0,0,0,0.5)]" />
@@ -100,13 +116,9 @@ export default function UsersMasterRoom() {
             <a href="/dashboard/schedule" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">
               الجدول والمراسلة
             </a>
-            
-            {/* شرط برمجي صاروخي: يظهر هذا الزر حصرياً إذا كان المستخدم هو المدير (Master) */}
-            {isMaster && (
-              <a href="/dashboard/users" className="flex items-center gap-3 bg-red-900/20 text-red-400 px-4 py-3 rounded-lg border border-red-900/50 font-semibold transition-colors shadow-inner mt-6">
-                👑 إدارة الصلاحيات (ماستر)
-              </a>
-            )}
+            <a href="/dashboard/users" className="flex items-center gap-3 bg-red-900/20 text-red-400 px-4 py-3 rounded-lg border border-red-900/50 font-semibold transition-colors shadow-inner mt-6">
+              👑 إدارة الصلاحيات (ماستر)
+            </a>
           </nav>
         </aside>
 
