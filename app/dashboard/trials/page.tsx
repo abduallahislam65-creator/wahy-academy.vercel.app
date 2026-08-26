@@ -56,11 +56,9 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
-  // 🧠 الذكاء الاصطناعي الجبار باستخدام محرك Groq (Llama 3)
   const handleSmartParse = async () => {
     if (!rawMessage) return alert("يرجى لصق رسالة الترايل أولاً!");
     
-    // سحب مفتاح Groq من Vercel
     let apiKey = process.env.NEXT_PUBLIC_GROQ_API_KEY;
     if (!apiKey) return alert("مفتاح Groq مفقود! تأكد من إضافته في Vercel باسم NEXT_PUBLIC_GROQ_API_KEY");
     
@@ -81,7 +79,6 @@ export default function Trials() {
         ${rawMessage}
       `;
 
-      // الاتصال بصاروخ Groq بموديل Llama 3
       const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
         headers: {
@@ -89,8 +86,8 @@ export default function Trials() {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          model: "llama3-8b-8192", // أسرع موديل لتحليل النصوص
-          response_format: { type: "json_object" }, // إجبار الموديل على إرجاع JSON سليم 100%
+          model: "llama-3.1-8b-instant", // تم التحديث إلى المحرك الأحدث والأسرع
+          response_format: { type: "json_object" }, 
           messages: [
             { role: "system", content: "You are a highly accurate JSON data extractor." },
             { role: "user", content: prompt }
@@ -104,17 +101,14 @@ export default function Trials() {
         throw new Error(data.error?.message || "تم رفض الطلب من خوادم Groq.");
       }
 
-      // استخراج الرد
       const extractedText = data.choices[0].message.content;
       const parsed = JSON.parse(extractedText);
 
-      // تعبئة الخانات
       setStudentInfo(parsed.studentInfo || "");
       setSubjects(parsed.subjects || "");
       setStudentTime(parsed.studentTime || "");
       setLocalTime(parsed.localTime || "");
 
-      // التعرف التلقائي على المعلم
       if (parsed.teacherName) {
         const matched = teachers.find(t => 
           t.full_name.includes(parsed.teacherName) || parsed.teacherName.includes(t.full_name.split(' ')[0])
