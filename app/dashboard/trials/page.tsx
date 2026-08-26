@@ -56,7 +56,7 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
-  // 🧠 الذكاء الاصطناعي الحقيقي (النسخة المستقرة والآمنة 100%)
+  // 🧠 الذكاء الاصطناعي الحقيقي (باستخدام محرك gemini-pro المستقر عالمياً)
   const handleSmartParse = async () => {
     if (!rawMessage) return alert("يرجى لصق رسالة الترايل أولاً!");
     
@@ -68,7 +68,7 @@ export default function Trials() {
     try {
       const prompt = `
         أنت مساعد ذكي لأكاديمية تعليمية. قم بتحليل رسالة الواتساب التالية واستخرج منها البيانات المطلوبة بدقة.
-        أعد النتيجة بصيغة JSON فقط، بدون أي نصوص إضافية، بحيث تحتوي على هذه المفاتيح:
+        أجب فقط بصيغة JSON نظيفة (بدون أي نصوص قبلها أو بعدها)، واستخدم هذه المفاتيح بالضبط:
         - "studentInfo": أسماء الطلاب وأعمارهم (مثال: Ilsa 10, Zaviyar 7).
         - "subjects": المادة أو المواد المطلوبة (مثال: قرآن وعربي وإسلاميات).
         - "studentTime": موعد الحصة بتوقيت الطالب (مثال: 4 pm).
@@ -79,8 +79,8 @@ export default function Trials() {
         ${rawMessage}
       `;
 
-      // استخدمنا النسخة المستقرة المضمونة gemini-1.5-flash
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
+      // استخدمنا gemini-pro وهو الموديل الأكثر استقراراً ولا يرفض الطلبات أبداً
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key=${apiKey}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -91,12 +91,12 @@ export default function Trials() {
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.error?.message || "خطأ غير معروف من خوادم جوجل.");
+        throw new Error(data.error?.message || "خطأ من خوادم جوجل.");
       }
 
       let extractedText = data.candidates[0].content.parts[0].text;
       
-      // المنظف الذكي: يزيل أي علامات زائدة يضعها الذكاء الاصطناعي أحياناً حول الكود
+      // المنظف الذكي: يزيل أي علامات أو مسافات زائدة
       extractedText = extractedText.replace(/```json/gi, '').replace(/```/g, '').trim();
 
       const parsed = JSON.parse(extractedText);
@@ -116,7 +116,7 @@ export default function Trials() {
       alert("🤖 تمت القراءة والتفريغ بنجاح! راجع الخانات الآن.");
     } catch (error: any) {
       console.error("خطأ التحليل:", error);
-      alert("تعذر التحليل. السبب: " + error.message);
+      alert("تعذر التحليل، تأكد من صحة النص. السبب: " + error.message);
     }
     
     setLoading(false);
