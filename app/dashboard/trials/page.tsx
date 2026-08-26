@@ -56,7 +56,7 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
-  // 🧠 الذكاء الاصطناعي الحقيقي (النسخة المحدثة التي تتفادى خطأ جوجل)
+  // 🧠 الذكاء الاصطناعي الحقيقي (النسخة المستقرة والآمنة 100%)
   const handleSmartParse = async () => {
     if (!rawMessage) return alert("يرجى لصق رسالة الترايل أولاً!");
     
@@ -79,8 +79,8 @@ export default function Trials() {
         ${rawMessage}
       `;
 
-      // استخدمنا gemini-1.5-flash-latest بدلاً من القديم لتفادي الخطأ، وأزلنا القيود الصارمة
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent?key=${apiKey}`, {
+      // استخدمنا النسخة المستقرة المضمونة gemini-1.5-flash
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
