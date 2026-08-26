@@ -33,11 +33,48 @@ export default function Trials() {
   const [subscriptionDate, setSubscriptionDate] = useState(new Date().toISOString().split('T')[0]);
   const [accountMessage, setAccountMessage] = useState('');
 
+  // 1️⃣ جلب البيانات الأولية
   useEffect(() => {
     checkUserRole();
     fetchTeachers();
     fetchTrials();
   }, []);
+
+  // 2️⃣ السحر الجديد: حساب التاريخ تلقائياً بناءً على اليوم المختار
+  useEffect(() => {
+    if (!trialDay) return;
+
+    const today = new Date();
+    let targetDate = new Date(today);
+
+    if (trialDay === 'غدًا') {
+      targetDate.setDate(today.getDate() + 1);
+    } else if (trialDay !== 'اليوم') {
+      // خريطة أيام الأسبوع للبرمجة (0 = الأحد، 6 = السبت)
+      const daysMap: { [key: string]: number } = {
+        'الأحد': 0, 'الإثنين': 1, 'الثلاثاء': 2, 'الأربعاء': 3,
+        'الخميس': 4, 'الجمعة': 5, 'السبت': 6
+      };
+      
+      const targetDayNum = daysMap[trialDay];
+      if (targetDayNum !== undefined) {
+        const currentDayNum = today.getDay();
+        let daysToAdd = (targetDayNum - currentDayNum + 7) % 7;
+        
+        // إذا كان اليوم هو نفس اليوم المختار (لكن لم يختر "اليوم")، نفترض أنه يقصد الأسبوع القادم
+        if (daysToAdd === 0) daysToAdd = 7; 
+        
+        targetDate.setDate(today.getDate() + daysToAdd);
+      }
+    }
+
+    // تحويل التاريخ إلى صيغة يقبلها التقويم YYYY-MM-DD
+    const yyyy = targetDate.getFullYear();
+    const mm = String(targetDate.getMonth() + 1).padStart(2, '0');
+    const dd = String(targetDate.getDate()).padStart(2, '0');
+    
+    setTrialDate(`${yyyy}-${mm}-${dd}`);
+  }, [trialDay]); // هذه الدالة تعمل فوراً عند تغير اليوم
 
   const checkUserRole = async () => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -57,6 +94,7 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
+  // 🧠 الذكاء الاصطناعي
   const handleSmartParse = async () => {
     if (!rawMessage) return alert("يرجى لصق رسالة الترايل أولاً!");
     
@@ -111,6 +149,7 @@ export default function Trials() {
       setStudentTime(parsed.studentTime || "");
       setLocalTime(parsed.localTime || "");
       
+      // هنا عندما يستخرج الذكاء الاصطناعي اليوم، ستعمل الدالة السحرية لتغيير التاريخ فوراً
       if (parsed.trialDay) {
         setTrialDay(parsed.trialDay);
       }
@@ -122,7 +161,7 @@ export default function Trials() {
         if (matched) setTeacherId(matched.id);
       }
 
-      alert("🤖 تمت القراءة والتفريغ بنجاح! راجع الخانات الآن.");
+      alert("🤖 تمت القراءة والتفريغ وتم ضبط التاريخ تلقائياً! راجع الخانات.");
     } catch (error: any) {
       console.error("خطأ التحليل:", error);
       alert("تعذر التحليل. السبب: " + error.message);
@@ -143,7 +182,7 @@ export default function Trials() {
       id: uniqueId, 
       student_name: studentInfo,
       teacher_id: teacherId, 
-      trial_date: trialDate || new Date().toISOString().split('T')[0],
+      trial_date: trialDate, // نستخدم التاريخ الجاهز من التقويم
       status: 'pending' 
     }]);
 
@@ -213,19 +252,14 @@ export default function Trials() {
         }
         .bg-royal-wall { background-color: #12151c; background-image: repeating-linear-gradient(to right, transparent, transparent 80px, rgba(255, 255, 255, 0.015) 80px, rgba(255, 255, 255, 0.015) 81px), radial-gradient(circle at center top, #1a1f29 0%, #0a0c10 100%); }
         
-        /* السحر البرمجي لإظهار التقويم بشكل واضح وأنيق في الوضع المظلم */
-        input[type="date"] {
-          color-scheme: dark; /* يجبر التقويم المنبثق ليكون باللون الأسود الفخم */
-        }
+        input[type="date"] { color-scheme: dark; }
         input[type="date"]::-webkit-calendar-picker-indicator {
-          filter: invert(1); /* يحول أيقونة التقويم إلى اللون الأبيض لتكون واضحة */
+          filter: invert(1);
           cursor: pointer;
           opacity: 0.8;
           transition: 0.2s;
         }
-        input[type="date"]::-webkit-calendar-picker-indicator:hover {
-          opacity: 1; /* تضيء عند مرور الماوس عليها */
-        }
+        input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
       `}} />
       <div className="min-h-screen bg-royal-wall font-cairo text-white flex" dir="rtl">
         
@@ -313,17 +347,16 @@ export default function Trials() {
                   </select>
                 </div>
                 <div className="col-span-1">
-                  <label className="block text-[#9BA5B5] text-sm font-bold mb-2">تاريخ النظام (لتسجيله في الداتا)</label>
-                  {/* هنا تم تطبيق التعديل السحري ليظهر كتقويم احترافي */}
+                  <label className="block text-[#9BA5B5] text-sm font-bold mb-2">تاريخ النظام (دقيق 100%)</label>
                   <input type="date" value={trialDate} onChange={(e) => setTrialDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" />
                 </div>
                 <div className="col-span-1">
                   <label className="block text-[#9BA5B5] text-sm font-bold mb-2">توقيت الطالب (مثال: 4 pm)</label>
-                  <input type="text" value={studentTime} onChange={(e) => setStudentTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" dir="ltr" />
+                  <input type="text" value={studentTime} onChange={(e) => setStudentTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-[#9BA5B5] px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" dir="ltr" />
                 </div>
                 <div className="col-span-1">
                   <label className="block text-[#9BA5B5] text-sm font-bold mb-2">توقيتنا</label>
-                  <input type="text" value={localTime} onChange={(e) => setLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" />
+                  <input type="text" value={localTime} onChange={(e) => setLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-[#9BA5B5] px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" />
                 </div>
                 
                 <div className="col-span-1 md:col-span-4 mt-2">
