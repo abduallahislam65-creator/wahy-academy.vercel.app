@@ -18,6 +18,7 @@ export default function Trials() {
   const [rawMessage, setRawMessage] = useState('');
   const [studentInfo, setStudentInfo] = useState(''); 
   const [subjects, setSubjects] = useState(''); 
+  const [trialDay, setTrialDay] = useState('اليوم'); // 👈 خانة اليوم الجديدة
   const [studentTime, setStudentTime] = useState(''); 
   const [localTime, setLocalTime] = useState(''); 
   const [teacherId, setTeacherId] = useState('');
@@ -56,7 +57,7 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
-  // 🧠 الذكاء الاصطناعي (النموذج المجاني السريع groq/compound-mini)
+  // 🧠 الذكاء الاصطناعي (Groq) مع إضافة استخراج "اليوم"
   const handleSmartParse = async () => {
     if (!rawMessage) return alert("يرجى لصق رسالة الترايل أولاً!");
     
@@ -72,6 +73,7 @@ export default function Trials() {
         يجب أن يكون الرد بصيغة JSON فقط، باستخدام المفاتيح التالية:
         - "studentInfo": أسماء الطلاب وأعمارهم (مثال: Ilsa 10, Zaviyar 7).
         - "subjects": المادة المطلوبة (مثال: قرآن وعربي وإسلاميات).
+        - "trialDay": استخرج اليوم المذكور بالضبط كاحد هذه الخيارات فقط (اليوم، غدًا، السبت، الأحد، الإثنين، الثلاثاء، الأربعاء، الخميس، الجمعة).
         - "studentTime": موعد الحصة بتوقيت الطالب (مثال: 4 pm).
         - "localTime": موعد الحصة بتوقيتنا (مثال: 12 صباحا).
         - "teacherName": اسم المعلم المذكور في الرسالة. (إذا لم يذكر اتركه فارغاً).
@@ -87,7 +89,7 @@ export default function Trials() {
           "Content-Type": "application/json"
         },
         body: JSON.stringify({
-          model: "groq/compound-mini", // النموذج المجاني والمستقر والسريع بناءً على الوثائق
+          model: "groq/compound-mini", 
           response_format: { type: "json_object" }, 
           messages: [
             { role: "system", content: "You are a highly accurate JSON data extractor." },
@@ -109,6 +111,11 @@ export default function Trials() {
       setSubjects(parsed.subjects || "");
       setStudentTime(parsed.studentTime || "");
       setLocalTime(parsed.localTime || "");
+      
+      // تعيين اليوم إذا استخرجه الذكاء الاصطناعي بشكل صحيح
+      if (parsed.trialDay) {
+        setTrialDay(parsed.trialDay);
+      }
 
       if (parsed.teacherName) {
         const matched = teachers.find(t => 
@@ -126,6 +133,7 @@ export default function Trials() {
     setLoading(false);
   };
 
+  // 📝 حفظ وتوليد الرسائل المخصصة
   const handleAddTrial = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!studentInfo || !teacherId) return alert('يرجى إكمال البيانات الأساسية');
@@ -143,8 +151,28 @@ export default function Trials() {
     }]);
 
     if (!error) {
-      const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${studentInfo}\nالمادة: ${subjects}\nالموعد بتوقيت الطالب: ${studentTime}\nالموعد بتوقيتنا: ${localTime}\nبالتوفيق!`;
-      const familyMsg = `You have been scheduled with teacher ${selectedTeacher?.full_name}, and your session is today, in shaa Allah, at ${studentTime} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n[Zoom Link Here]`;
+      // 💡 محرك الترجمة للرسالة الإنجليزية
+      const translateDay = (arDay: string) => {
+        const map: { [key: string]: string } = {
+          'اليوم': 'today',
+          'غدًا': 'tomorrow',
+          'السبت': 'on Saturday',
+          'الأحد': 'on Sunday',
+          'الإثنين': 'on Monday',
+          'الثلاثاء': 'on Tuesday',
+          'الأربعاء': 'on Wednesday',
+          'الخميس': 'on Thursday',
+          'الجمعة': 'on Friday'
+        };
+        return map[arDay] || 'today';
+      };
+
+      const enDay = translateDay(trialDay);
+
+      // الرسائل المولدة السحرية
+      const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${studentInfo}\nالمادة: ${subjects}\nيوم الحصة: ${trialDay}\nالموعد بتوقيت الطالب: ${studentTime}\nالموعد بتوقيتنا: ${localTime}\nبالتوفيق!`;
+      
+      const familyMsg = `You have been scheduled with teacher ${selectedTeacher?.full_name}, and your session is ${enDay}, in shaa Allah, at ${studentTime} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n[Zoom Link Here]`;
       
       setGeneratedMessages({ teacherMsg, familyMsg });
       fetchTrials();
@@ -246,31 +274,54 @@ export default function Trials() {
                 <span className="w-2 h-2 rounded-full bg-[#C5A059]"></span> مراجعة البيانات وتوليد الرسائل المبدئية
               </h2>
               <form onSubmit={handleAddTrial} className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+                {/* الصف الأول من الخانات */}
                 <div className="col-span-1 md:col-span-2">
                   <label className="block text-[#9BA5B5] text-sm font-bold mb-2">أسماء الطلاب والأعمار</label>
                   <input type="text" value={studentInfo} onChange={(e) => setStudentInfo(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" required />
                 </div>
-                <div>
+                <div className="col-span-1">
                   <label className="block text-[#9BA5B5] text-sm font-bold mb-2">المادة المطلوبة</label>
                   <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" />
                 </div>
-                <div>
+                <div className="col-span-1">
                   <label className="block text-[#9BA5B5] text-sm font-bold mb-2">تعيين المعلم</label>
                   <select value={teacherId} onChange={(e) => setTeacherId(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg appearance-none" required>
                     <option value="" disabled>اختر المعلم...</option>
                     {teachers.map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
                   </select>
                 </div>
-                <div>
+                
+                {/* الصف الثاني من الخانات (يتضمن القائمة الجديدة) */}
+                <div className="col-span-1">
+                  <label className="block text-[#9BA5B5] text-sm font-bold mb-2">يوم الحصة</label>
+                  <select value={trialDay} onChange={(e) => setTrialDay(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg appearance-none focus:border-[#C5A059]">
+                    <option value="اليوم">اليوم (Today)</option>
+                    <option value="غدًا">غدًا (Tomorrow)</option>
+                    <option value="السبت">السبت</option>
+                    <option value="الأحد">الأحد</option>
+                    <option value="الإثنين">الإثنين</option>
+                    <option value="الثلاثاء">الثلاثاء</option>
+                    <option value="الأربعاء">الأربعاء</option>
+                    <option value="الخميس">الخميس</option>
+                    <option value="الجمعة">الجمعة</option>
+                  </select>
+                </div>
+                <div className="col-span-1">
+                  <label className="block text-[#9BA5B5] text-sm font-bold mb-2">تاريخ النظام (لتسجيله في الداتا)</label>
+                  <input type="date" value={trialDate} onChange={(e) => setTrialDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-[#9BA5B5] px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" />
+                </div>
+                <div className="col-span-1">
                   <label className="block text-[#9BA5B5] text-sm font-bold mb-2">توقيت الطالب (مثال: 4 pm)</label>
                   <input type="text" value={studentTime} onChange={(e) => setStudentTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-[#9BA5B5] px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" dir="ltr" />
                 </div>
-                <div>
+                <div className="col-span-1">
                   <label className="block text-[#9BA5B5] text-sm font-bold mb-2">توقيتنا</label>
                   <input type="text" value={localTime} onChange={(e) => setLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-[#9BA5B5] px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" />
                 </div>
-                <div className="col-span-1 md:col-span-2">
-                  <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-[#C5A059] to-[#D4AF37] hover:from-[#D4AF37] hover:to-[#C5A059] text-[#12151c] font-bold px-4 py-3 rounded-lg mt-6 flex items-center justify-center gap-2">
+                
+                {/* زر الإرسال */}
+                <div className="col-span-1 md:col-span-4 mt-2">
+                  <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-[#C5A059] to-[#D4AF37] hover:from-[#D4AF37] hover:to-[#C5A059] text-[#12151c] font-bold px-4 py-3 rounded-lg flex items-center justify-center gap-2">
                     <span>💾</span> حجز الترايل وتوليد المراسلات
                   </button>
                 </div>
