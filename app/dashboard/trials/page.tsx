@@ -56,6 +56,7 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
+  // 🧠 الذكاء الاصطناعي الحقيقي (النسخة المحدثة التي تتفادى خطأ جوجل)
   const handleSmartParse = async () => {
     if (!rawMessage) return alert("يرجى لصق رسالة الترايل أولاً!");
     
@@ -78,12 +79,12 @@ export default function Trials() {
         ${rawMessage}
       `;
 
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey}`, {
+      // استخدمنا gemini-1.5-flash-latest بدلاً من القديم لتفادي الخطأ، وأزلنا القيود الصارمة
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent?key=${apiKey}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: "application/json" }
+          contents: [{ parts: [{ text: prompt }] }]
         })
       });
 
@@ -95,8 +96,8 @@ export default function Trials() {
 
       let extractedText = data.candidates[0].content.parts[0].text;
       
-      // المنظف الذكي
-      extractedText = extractedText.replace(/```json/g, '').replace(/```/g, '').trim();
+      // المنظف الذكي: يزيل أي علامات زائدة يضعها الذكاء الاصطناعي أحياناً حول الكود
+      extractedText = extractedText.replace(/```json/gi, '').replace(/```/g, '').trim();
 
       const parsed = JSON.parse(extractedText);
 
@@ -112,7 +113,7 @@ export default function Trials() {
         if (matched) setTeacherId(matched.id);
       }
 
-      alert("🤖 تمت القراءة والتفريغ بنجاح!");
+      alert("🤖 تمت القراءة والتفريغ بنجاح! راجع الخانات الآن.");
     } catch (error: any) {
       console.error("خطأ التحليل:", error);
       alert("تعذر التحليل. السبب: " + error.message);
@@ -181,7 +182,6 @@ export default function Trials() {
     <>
       <style dangerouslySetInnerHTML={{__html: `
         @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap');
-        /* إجبار جميع العناصر داخل الكلاس على استخدام الخط الملكي */
         .font-cairo, .font-cairo input, .font-cairo textarea, .font-cairo select, .font-cairo button { 
           font-family: 'Cairo', sans-serif !important; 
         }
