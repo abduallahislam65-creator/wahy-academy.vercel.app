@@ -10,7 +10,13 @@ export async function createSystemUser(email: string, password: string, fullName
     return { success: false, error: 'المفتاح السري الفائق مفقود في Vercel' };
   }
 
-  // الاتصال بقاعدة البيانات بصلاحيات الماستر
+  // 🛡️ حماية خلفية مشددة: التأكد من أن الصلاحية مطابقة تماماً لما في قاعدة البيانات
+  const validRoles = ['master', 'supervisor', 'teacher'];
+  if (!validRoles.includes(role)) {
+    return { success: false, error: 'تم رفض الطلب: الصلاحية غير معتمدة في النظام.' };
+  }
+
+  // الاتصال بقاعدة البيانات بصلاحيات الماستر (لتخطي جدار الحماية عند الإنشاء)
   const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
     auth: { autoRefreshToken: false, persistSession: false }
   });
