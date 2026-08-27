@@ -14,7 +14,8 @@ export default function Trials() {
   const [teachers, setTeachers] = useState<any[]>([]);
   const [globalSettings, setGlobalSettings] = useState<any>(null);
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
-  const [currentUserId, setCurrentUserId] = useState<string>(''); // 👈 بصمة المشرف للحماية الهرمية
+  const [currentUserId, setCurrentUserId] = useState<string>(''); 
+  const [showTrash, setShowTrash] = useState(false); // 👈 حالة سلة المحذوفات
 
   // حالات الفورم والذاكرة
   const [rawMessage, setRawMessage] = useState('');
@@ -39,10 +40,25 @@ export default function Trials() {
   const [subscriptionDate, setSubscriptionDate] = useState(new Date().toISOString().split('T')[0]);
   const [accountMessage, setAccountMessage] = useState('');
 
+  // حالات التعديل (Modal)
+  const [editingTrial, setEditingTrial] = useState<any | null>(null);
+  const [editStudentInfo, setEditStudentInfo] = useState('');
+  const [editSubjects, setEditSubjects] = useState('');
+  const [editTeacherId, setEditTeacherId] = useState('');
+  const [editFamilyGroupLink, setEditFamilyGroupLink] = useState('');
+  const [editTrialDate, setEditTrialDate] = useState('');
+  const [editLoading, setEditLoading] = useState(false);
+
   const showToast = (msg: string, type: 'success' | 'error') => {
     setToast({ msg, type });
     setTimeout(() => setToast({ msg: '', type: null }), 3000);
   };
+
+  // جلب البيانات يعتمد على حالة سلة المحذوفات
+  useEffect(() => {
+    fetchInitialData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showTrash]);
 
   useEffect(() => {
     const draft = localStorage.getItem('wahy_trial_draft');
@@ -60,7 +76,6 @@ export default function Trials() {
         setFamilyGroupLink(parsed.familyGroupLink || '');
       } catch(e) {}
     }
-    fetchInitialData();
   }, []);
 
   useEffect(() => {
@@ -97,7 +112,7 @@ export default function Trials() {
       const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
       if (profile) setCurrentUser(profile.full_name || 'موظف');
     }
-    const { data: tData } = await supabase.from('teachers').select('*').eq('is_active', true);
+    const { data: tData } = await supabase.from('teachers').select('*').eq('is_active', true).eq('is_deleted', false);
     if (tData) setTeachers(tData);
 
     const { data: gData } = await supabase.from('global_settings').select('*').eq('id', 1).single();
@@ -107,24 +122,22 @@ export default function Trials() {
   };
 
   const fetchTrials = async () => {
-    const { data } = await supabase.from('trials').select('*, teachers(full_name, zoom_link, whatsapp_group_link)').order('created_at', { ascending: false });
+    const { data } = await supabase
+      .from('trials')
+      .select('*, teachers(full_name, zoom_link, whatsapp_group_link)')
+      .eq('is_deleted', showTrash)
+      .order('created_at', { ascending: false });
     if (data) setTrials(data);
   };
 
-  // 💡 الحل الجذري لمشكلة [object Object]: فلتر ذكي يفكك البيانات مهما كان شكلها
   const parseSafeString = (val: any) => {
     if (!val) return '';
     if (typeof val === 'string') return val;
-    if (Array.isArray(val)) {
-      return val.map(item => typeof item === 'object' ? Object.values(item).join(' ') : item).join(' و ');
-    }
-    if (typeof val === 'object') {
-      return Object.values(val).join(' - ');
-    }
+    if (Array.isArray(val)) return val.map(item => typeof item === 'object' ? Object.values(item).join(' ') : item).join(' و ');
+    if (typeof val === 'object') return Object.values(val).join(' - ');
     return String(val);
   };
 
-  // 🛡️ الاتصال الآمن بالسيرفر
   const handleSmartParse = async () => {
     if (!rawMessage) return showToast("يرجى لصق رسالة الترايل أولاً!", "error");
     setLoading(true);
@@ -138,7 +151,6 @@ export default function Trials() {
       const parsed = await response.json();
       if (!response.ok) throw new Error(parsed.error || "تعذر الاتصال بالذكاء الاصطناعي");
 
-      // نمرر البيانات عبر الفلتر الذكي قبل وضعها في الحقول
       if(parsed.studentInfo) setStudentInfo(parseSafeString(parsed.studentInfo));
       if(parsed.subjects) setSubjects(parseSafeString(parsed.subjects));
       if(parsed.studentTime) setStudentTime(parseSafeString(parsed.studentTime));
@@ -168,14 +180,15 @@ export default function Trials() {
 
     const { error } = await supabase.from('trials').insert([{ 
       id: uniqueId, 
-      supervisor_id: currentUserId, // 👈 حفظ بصمة المشرف
+      supervisor_id: currentUserId,
       student_name: studentInfo,
       subjects: subjects,
       teacher_id: teacherId, 
       trial_date: trialDate,
       family_group_link: familyGroupLink,
       created_by_user: currentUser,
-      status: 'pending' 
+      status: 'pending',
+      is_deleted: false
     }]);
 
     if (!error) {
@@ -210,17 +223,72 @@ export default function Trials() {
     }
   };
 
+  // فتح مودال التعديل للترايلات
+  const openEditModal = (trial: any) => {
+    setEditingTrial(trial);
+    setEditStudentInfo(trial.student_name || '');
+    setEditSubjects(trial.subjects || '');
+    setEditTeacherId(trial.teacher_id || '');
+    setEditFamilyGroupLink(trial.family_group_link || '');
+    setEditTrialDate(trial.trial_date || '');
+  };
+
+  const handleUpdateTrial = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editStudentInfo || !editTeacherId || !editingTrial) return;
+    setEditLoading(true);
+
+    const { error } = await supabase
+      .from('trials')
+      .update({
+        student_name: editStudentInfo,
+        subjects: editSubjects,
+        teacher_id: editTeacherId,
+        family_group_link: editFamilyGroupLink,
+        trial_date: editTrialDate
+      })
+      .eq('id', editingTrial.id);
+
+    if (!error) {
+      showToast('تم تحديث بيانات الترايل بنجاح!', 'success');
+      setEditingTrial(null);
+      fetchTrials();
+    } else {
+      showToast('حدث خطأ أثناء التحديث', 'error');
+    }
+    setEditLoading(false);
+  };
+
+  // الحذف الناعم (نقل لسلة المحذوفات)
+  const handleToggleDelete = async (trialId: string, currentDeletedState: boolean) => {
+    const actionText = currentDeletedState ? 'استرجاع' : 'نقل للسلة';
+    if (!confirm(`هل أنت متأكد من ${actionText}؟`)) return;
+
+    const { error } = await supabase
+      .from('trials')
+      .update({ is_deleted: !currentDeletedState })
+      .eq('id', trialId);
+
+    if (!error) {
+      showToast(`تم ${actionText} بنجاح`, 'success');
+      fetchTrials();
+    } else {
+      showToast(`حدث خطأ أثناء الإجراء`, 'error');
+    }
+  };
+
   const handleConfirmSubscription = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sessionsCount || !hourlyRate) return showToast('يرجى إكمال التفاصيل المالية', 'error');
     
     const { data: newStudent, error: studentError } = await supabase.from('students').insert([{
-      supervisor_id: currentUserId, // 👈 حفظ بصمة المشرف عند تحول الترايل لطالب
+      supervisor_id: currentUserId, 
       full_name: subscribingTrial.student_name,
       subjects: subscribingTrial.subjects,
       teacher_id: subscribingTrial.teacher_id,
       family_group_link: subscribingTrial.family_group_link,
-      status: 'active'
+      status: 'active',
+      is_deleted: false
     }]).select().single();
 
     if(studentError) return showToast('حدث خطأ أثناء إنشاء ملف الطالب', 'error');
@@ -250,14 +318,6 @@ export default function Trials() {
     }
   };
 
-  const handleDeleteTrial = async (trialId: string) => {
-    if(confirm('⚠️ تحذير: هل أنت متأكد من حذف هذا الترايل نهائياً؟')) {
-      await supabase.from('trials').delete().eq('id', trialId);
-      showToast('تم الحذف بنجاح.', 'success');
-      fetchTrials();
-    }
-  };
-
   const isOverdue = (dateStr: string) => {
     if(!dateStr) return false;
     const tDate = new Date(dateStr);
@@ -282,97 +342,264 @@ export default function Trials() {
         </div>
       )}
 
-      {/* المحلل الذكي */}
-      <div className="bg-gradient-to-r from-[#161a22] to-[#1b212b] border border-blue-900/50 rounded-xl p-6 shadow-[0_0_15px_rgba(59,130,246,0.1)] relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-1.5 h-full bg-blue-500"></div>
-        <h2 className="text-lg font-bold text-blue-400 mb-3 flex items-center gap-2">🤖 المحلل الذكي (Groq Systems)</h2>
-        <div className="flex flex-col md:flex-row gap-4">
-          <textarea 
-            value={rawMessage} onChange={(e) => setRawMessage(e.target.value)}
-            placeholder="انسخ رسالة أ. مصطفى هنا... وسيقوم الذكاء الاصطناعي بتفريغها فوراً!"
-            className="w-full h-24 bg-[#0d1015] border border-[#232936] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-blue-500 resize-none text-sm leading-relaxed"
-          />
-          <button type="button" onClick={handleSmartParse} disabled={loading} className="md:w-32 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 font-bold rounded-lg transition-colors flex flex-col items-center justify-center gap-1 p-2">
-            <span className="text-2xl">⚡</span><span>{loading ? 'يقرأ...' : 'تحليل سريع'}</span>
-          </button>
+      {/* شريط العنوان وزر سلة المحذوفات */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-200">
+            {showTrash ? '🗑️ سلة محذوفات الترايلات' : 'نظام حجز الترايلات'}
+          </h1>
+          <p className="text-xs sm:text-sm text-gray-400 mt-1">
+            {showTrash ? 'ترايلات تم نقلها للسلة (يمكن استرجاعها)' : 'أتمتة وحجز الحصص التجريبية'}
+          </p>
         </div>
+        <button
+          onClick={() => setShowTrash(!showTrash)}
+          className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${
+            showTrash 
+              ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' 
+              : 'bg-red-900/20 text-red-400 border border-red-900/50 hover:bg-red-900/40'
+          }`}
+        >
+          <span>{showTrash ? '📝 عرض الترايلات الحالية' : '🗑️ سلة المحذوفات'}</span>
+        </button>
       </div>
 
-      {/* الفورم */}
-      <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl p-6 shadow-lg">
-        <h2 className="text-lg font-bold text-white mb-4 flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-[#C5A059]"></span> بيانات الترايل (الحفظ التلقائي يعمل 💾)
-        </h2>
-        <form onSubmit={handleAddTrial} className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
-          <div className="col-span-1 md:col-span-2">
-            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">أسماء الطلاب والأعمار</label>
-            <input type="text" value={studentInfo} onChange={(e) => setStudentInfo(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" required />
+      {/* المحلل الذكي والفورم يظهران فقط في القائمة الأساسية */}
+      {!showTrash && (
+        <>
+          {/* المحلل الذكي */}
+          <div className="bg-gradient-to-r from-[#161a22] to-[#1b212b] border border-blue-900/50 rounded-xl p-4 sm:p-6 shadow-[0_0_15px_rgba(59,130,246,0.1)] relative overflow-hidden">
+            <div className="absolute top-0 right-0 w-1.5 h-full bg-blue-500"></div>
+            <h2 className="text-base sm:text-lg font-bold text-blue-400 mb-3 flex items-center gap-2">🤖 المحلل الذكي (Groq Systems)</h2>
+            <div className="flex flex-col md:flex-row gap-4">
+              <textarea 
+                value={rawMessage} onChange={(e) => setRawMessage(e.target.value)}
+                placeholder="انسخ رسالة أ. مصطفى هنا... وسيقوم الذكاء الاصطناعي بتفريغها فوراً!"
+                className="w-full h-24 bg-[#0d1015] border border-[#232936] text-white px-4 py-3 rounded-lg text-sm focus:outline-none focus:border-blue-500 resize-none leading-relaxed"
+              />
+              <button type="button" onClick={handleSmartParse} disabled={loading} className="md:w-32 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 font-bold rounded-lg transition-colors flex flex-col items-center justify-center gap-1 p-3">
+                <span className="text-2xl">⚡</span><span className="text-sm">{loading ? 'يقرأ...' : 'تحليل سريع'}</span>
+              </button>
+            </div>
           </div>
-          <div className="col-span-1">
-            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">المادة المطلوبة</label>
-            <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" />
+
+          {/* الفورم */}
+          <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg">
+            <h2 className="text-base sm:text-lg font-bold text-white mb-4 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-[#C5A059]"></span> بيانات الترايل (الحفظ التلقائي يعمل 💾)
+            </h2>
+            <form onSubmit={handleAddTrial} className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+              <div className="col-span-1 md:col-span-2">
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">أسماء الطلاب والأعمار</label>
+                <input type="text" value={studentInfo} onChange={(e) => setStudentInfo(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" required />
+              </div>
+              <div className="col-span-1">
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المادة المطلوبة</label>
+                <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+              </div>
+              <div className="col-span-1">
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم</label>
+                <select value={teacherId} onChange={(e) => setTeacherId(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm appearance-none focus:border-[#C5A059]" required>
+                  <option value="" disabled>اختر المعلم...</option>
+                  {teachers.map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+                </select>
+              </div>
+              
+              <div className="col-span-1 md:col-span-2">
+                <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">رابط جروب الأسرة (WhatsApp)</label>
+                <input type="url" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
+              </div>
+              
+              <div className="col-span-1">
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">يوم الحصة</label>
+                <select value={trialDay} onChange={(e) => setTrialDay(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm appearance-none focus:border-[#C5A059]">
+                  <option value="اليوم">اليوم</option><option value="غدًا">غدًا</option><option value="السبت">السبت</option><option value="الأحد">الأحد</option><option value="الإثنين">الإثنين</option><option value="الثلاثاء">الثلاثاء</option><option value="الأربعاء">الأربعاء</option><option value="الخميس">الخميس</option><option value="الجمعة">الجمعة</option>
+                </select>
+              </div>
+              <div className="col-span-1">
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تاريخ النظام</label>
+                <input type="date" lang="en-GB" value={trialDate} onChange={(e) => setTrialDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+              </div>
+              <div className="col-span-1">
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">توقيت الطالب</label>
+                <input type="text" value={studentTime} onChange={(e) => setStudentTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
+              </div>
+              <div className="col-span-1">
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">توقيتنا</label>
+                <input type="text" value={localTime} onChange={(e) => setLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+              </div>
+              
+              <div className="col-span-1 md:col-span-2">
+                <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-[#C5A059] to-[#D4AF37] hover:from-[#D4AF37] hover:to-[#C5A059] text-[#12151c] font-bold px-4 py-3.5 rounded-lg flex items-center justify-center gap-2 text-sm sm:text-base">
+                  <span>💾</span> حجز الترايل وإنشاء المراسلات
+                </button>
+              </div>
+            </form>
           </div>
-          <div className="col-span-1">
-            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">تعيين المعلم</label>
-            <select value={teacherId} onChange={(e) => setTeacherId(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg appearance-none focus:border-[#C5A059]" required>
-              <option value="" disabled>اختر المعلم...</option>
-              {teachers.map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
-            </select>
-          </div>
-          
-          <div className="col-span-1 md:col-span-2">
-            <label className="block text-emerald-400 text-sm font-bold mb-2">رابط جروب الأسرة (WhatsApp)</label>
-            <input type="url" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-3 rounded-lg focus:outline-none focus:border-emerald-500" dir="ltr" />
-          </div>
-          
-          <div className="col-span-1">
-            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">يوم الحصة</label>
-            <select value={trialDay} onChange={(e) => setTrialDay(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg appearance-none focus:border-[#C5A059]">
-              <option value="اليوم">اليوم</option><option value="غدًا">غدًا</option><option value="السبت">السبت</option><option value="الأحد">الأحد</option><option value="الإثنين">الإثنين</option><option value="الثلاثاء">الثلاثاء</option><option value="الأربعاء">الأربعاء</option><option value="الخميس">الخميس</option><option value="الجمعة">الجمعة</option>
-            </select>
-          </div>
-          <div className="col-span-1">
-            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">تاريخ النظام</label>
-            <input type="date" lang="en-GB" value={trialDate} onChange={(e) => setTrialDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" />
-          </div>
-          <div className="col-span-1">
-            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">توقيت الطالب</label>
-            <input type="text" value={studentTime} onChange={(e) => setStudentTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" dir="ltr" />
-          </div>
-          <div className="col-span-1">
-            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">توقيتنا</label>
-            <input type="text" value={localTime} onChange={(e) => setLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-3 rounded-lg focus:outline-none focus:border-[#C5A059]" />
-          </div>
-          
-          <div className="col-span-1 md:col-span-2">
-            <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-[#C5A059] to-[#D4AF37] hover:from-[#D4AF37] hover:to-[#C5A059] text-[#12151c] font-bold px-4 py-3 rounded-lg flex items-center justify-center gap-2">
-              <span>💾</span> حجز الترايل وإنشاء المراسلات
-            </button>
-          </div>
-        </form>
-      </div>
+        </>
+      )}
 
       {/* الأتمتة والرسائل */}
-      {generatedMessages && (
-        <div className="bg-[#1b212b] border border-emerald-900/50 rounded-xl p-6 shadow-xl">
-          <h2 className="text-lg font-bold text-emerald-400 mb-4 border-b border-emerald-900/30 pb-2">
+      {generatedMessages && !showTrash && (
+        <div className="bg-[#1b212b] border border-emerald-900/50 rounded-xl p-4 sm:p-6 shadow-xl">
+          <h2 className="text-base sm:text-lg font-bold text-emerald-400 mb-4 border-b border-emerald-900/30 pb-2">
             🚀 الأتمتة جاهزة! بضغطة زر أرسل الرسائل:
           </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="bg-[#0d1015] border border-[#232936] p-4 rounded-lg flex flex-col justify-between">
               <h3 className="text-sm font-bold text-[#9BA5B5] mb-2">رسالة المعلم (عربي)</h3>
               <textarea readOnly value={generatedMessages.teacherMsg} className="w-full h-32 bg-transparent text-white text-sm resize-none outline-none mb-3" />
-              <button onClick={() => sendToWhatsApp(generatedMessages.teacherMsg, generatedMessages.teacherWhatsApp)} className="w-full bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-600/50 font-bold py-2 rounded-lg transition-colors">
+              <button onClick={() => sendToWhatsApp(generatedMessages.teacherMsg, generatedMessages.teacherWhatsApp)} className="w-full bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-600/50 font-bold py-2.5 rounded-lg transition-colors text-sm">
                 نسخ وفتح جروب المعلم 📱
               </button>
             </div>
             <div className="bg-[#0d1015] border border-[#232936] p-4 rounded-lg flex flex-col justify-between">
               <h3 className="text-sm font-bold text-[#9BA5B5] mb-2">رسالة الأسرة (إنجليزي)</h3>
               <textarea readOnly value={generatedMessages.familyMsg} className="w-full h-32 bg-transparent text-white text-sm resize-none outline-none mb-3 text-left" dir="ltr" />
-              <button onClick={() => sendToWhatsApp(generatedMessages.familyMsg, generatedMessages.familyWhatsApp)} className="w-full bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 font-bold py-2 rounded-lg transition-colors">
+              <button onClick={() => sendToWhatsApp(generatedMessages.familyMsg, generatedMessages.familyWhatsApp)} className="w-full bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 font-bold py-2.5 rounded-lg transition-colors text-sm">
                 نسخ وفتح جروب الأسرة 📱
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* جدول الترايلات */}
+      <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl shadow-lg overflow-hidden">
+        <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
+          <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5]">
+            {showTrash ? 'الترايلات المحذوفة' : 'سجل الترايلات الحديثة'} ({trials.length})
+          </h3>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-right min-w-[700px] text-xs sm:text-sm">
+            <thead className="bg-[#0d1015] text-[#6B7A90]">
+              <tr>
+                <th className="p-4">الأسرة / الطالب</th>
+                <th className="p-4">المعلم</th>
+                <th className="p-4">التاريخ</th>
+                <th className="p-4 text-center">الحالة</th>
+                <th className="p-4 text-center">الإجراءات</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#232936]">
+              {trials.map((trial) => {
+                const overdue = trial.status === 'pending' && isOverdue(trial.trial_date) && !showTrash;
+                return (
+                  <tr key={trial.id} className="hover:bg-[#1b212b]/50">
+                    <td className="p-4">
+                      <div className="font-bold text-white whitespace-nowrap">{trial.student_name}</div>
+                      <div className="text-[10px] sm:text-xs text-gray-500 mt-1 whitespace-nowrap">بواسطة: {trial.created_by_user || 'غير معروف'}</div>
+                    </td>
+                    <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap">{trial.teachers?.full_name}</td>
+                    <td className={`p-4 font-semibold whitespace-nowrap ${overdue ? 'text-red-400' : 'text-gray-300'}`}>
+                      {trial.trial_date}
+                      {overdue && <span className="text-[10px] sm:text-xs block">⚠️ متأخر</span>}
+                    </td>
+                    <td className="p-4 text-center whitespace-nowrap">
+                      {trial.status === 'pending' && <span className="bg-blue-900/40 text-blue-400 px-2 py-1 rounded text-xs font-bold border border-blue-900/50">في الانتظار</span>}
+                      {trial.status === 'success' && <span className="bg-emerald-900/40 text-emerald-400 px-2 py-1 rounded text-xs font-bold border border-emerald-900/50">اشترك</span>}
+                      {trial.status === 'failed' && <span className="bg-red-900/40 text-red-400 px-2 py-1 rounded text-xs font-bold border border-red-900/50">فشل</span>}
+                    </td>
+                    <td className="p-4 flex justify-center gap-2 whitespace-nowrap">
+                      {!showTrash ? (
+                        <>
+                          <button onClick={() => openEditModal(trial)} title="تعديل بيانات الترايل" className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">✏️</button>
+                          
+                          {trial.status === 'pending' && (
+                            <>
+                              <button onClick={() => setSubscribingTrial(trial)} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">نجح 🍀</button>
+                              <button onClick={() => handleFailTrial(trial.id)} className="bg-orange-600/20 hover:bg-orange-600 text-orange-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">فشل ❌</button>
+                            </>
+                          )}
+                          <button onClick={() => handleToggleDelete(trial.id, false)} title="نقل للسلة" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">🗑️</button>
+                        </>
+                      ) : (
+                        <button onClick={() => handleToggleDelete(trial.id, true)} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️ استرجاع</button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {trials.length === 0 && (
+            <div className="p-8 text-center text-gray-500 font-bold text-sm">
+              {showTrash ? 'سلة المحذوفات فارغة.' : 'لا يوجد ترايلات حالياً.'}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* مودال التعديل (Edit Trial) */}
+      {editingTrial && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+          <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto">
+            <h2 className="text-lg font-bold text-[#C5A059] mb-4 flex items-center gap-2">
+              ✏️ تعديل بيانات الترايل
+            </h2>
+            <form onSubmit={handleUpdateTrial} className="space-y-4">
+              <div>
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم الطالب / الأسرة</label>
+                <input 
+                  type="text" 
+                  value={editStudentInfo} 
+                  onChange={(e) => setEditStudentInfo(e.target.value)} 
+                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
+                  required 
+                />
+              </div>
+              <div className="flex gap-4">
+                <div className="w-1/2">
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المادة</label>
+                  <input 
+                    type="text" 
+                    value={editSubjects} 
+                    onChange={(e) => setEditSubjects(e.target.value)} 
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
+                  />
+                </div>
+                <div className="w-1/2">
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تاريخ النظام</label>
+                  <input 
+                    type="date" 
+                    value={editTrialDate} 
+                    onChange={(e) => setEditTrialDate(e.target.value)} 
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تغيير المعلم</label>
+                <select 
+                  value={editTeacherId} 
+                  onChange={(e) => setEditTeacherId(e.target.value)} 
+                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm appearance-none focus:outline-none focus:border-[#C5A059]" 
+                  required
+                >
+                  <option value="" disabled>اختر المعلم...</option>
+                  {teachers.map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">جروب WhatsApp</label>
+                <input 
+                  type="url" 
+                  value={editFamilyGroupLink} 
+                  onChange={(e) => setEditFamilyGroupLink(e.target.value)} 
+                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" 
+                  dir="ltr" 
+                />
+              </div>
+              <div className="flex gap-3 pt-3">
+                <button type="submit" disabled={editLoading} className="flex-1 bg-gradient-to-r from-[#C5A059] to-[#D4AF37] text-[#12151c] font-bold py-2.5 rounded-lg text-sm">
+                  {editLoading ? 'جاري الحفظ...' : 'حفظ التعديلات'}
+                </button>
+                <button type="button" onClick={() => setEditingTrial(null)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white font-bold py-2.5 rounded-lg text-sm">
+                  إلغاء
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -385,88 +612,42 @@ export default function Trials() {
             <form onSubmit={handleConfirmSubscription} className="space-y-4">
               <div className="flex gap-4">
                 <div className="w-1/2">
-                  <label className="block text-[#9BA5B5] text-sm font-bold mb-2">عدد الحصص شهرياً</label>
-                  <input type="number" value={sessionsCount} onChange={(e) => setSessionsCount(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg" required />
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">عدد الحصص شهرياً</label>
+                  <input type="number" value={sessionsCount} onChange={(e) => setSessionsCount(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm" required />
                 </div>
                 <div className="w-1/2">
-                  <label className="block text-[#9BA5B5] text-sm font-bold mb-2">مدة الحصة</label>
-                  <input type="number" value={sessionDuration} onChange={(e) => setSessionDuration(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg" required />
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">مدة الحصة</label>
+                  <input type="number" value={sessionDuration} onChange={(e) => setSessionDuration(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm" required />
                 </div>
               </div>
               <div className="flex gap-4">
                 <div className="w-1/2">
-                  <label className="block text-[#9BA5B5] text-sm font-bold mb-2">سعر الساعة</label>
-                  <input type="number" step="0.5" value={hourlyRate} onChange={(e) => setHourlyRate(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg" dir="ltr" required />
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">سعر الساعة</label>
+                  <input type="number" step="0.5" value={hourlyRate} onChange={(e) => setHourlyRate(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm" dir="ltr" required />
                 </div>
                 <div className="w-1/2">
-                  <label className="block text-[#9BA5B5] text-sm font-bold mb-2">تاريخ الاشتراك</label>
-                  <input type="date" value={subscriptionDate} onChange={(e) => setSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg" required />
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تاريخ الاشتراك</label>
+                  <input type="date" value={subscriptionDate} onChange={(e) => setSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm" required />
                 </div>
               </div>
               <div className="flex gap-3 mt-6">
-                <button type="submit" className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2 rounded-lg">تأكيد الاشتراك</button>
-                <button type="button" onClick={() => setSubscribingTrial(null)} className="flex-1 bg-gray-700 hover:bg-gray-600 text-white font-bold py-2 rounded-lg">إلغاء</button>
+                <button type="submit" className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-lg text-sm">تأكيد الاشتراك</button>
+                <button type="button" onClick={() => setSubscribingTrial(null)} className="flex-1 bg-gray-700 hover:bg-gray-600 text-white font-bold py-2.5 rounded-lg text-sm">إلغاء</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {accountMessage && (
-        <div className="bg-[#1b212b] border border-[#C5A059]/50 rounded-xl p-6 shadow-xl">
+      {accountMessage && !showTrash && (
+        <div className="bg-[#1b212b] border border-[#C5A059]/50 rounded-xl p-4 sm:p-6 shadow-xl">
           <h3 className="text-sm font-bold text-[#C5A059] mb-2">رسالة الحسابات جاهزة!</h3>
           <textarea readOnly value={accountMessage} className="w-full h-32 bg-[#0d1015] border border-[#232936] rounded-lg p-4 text-white text-sm resize-none outline-none mb-3 text-right" />
-          <button onClick={() => sendToWhatsApp(accountMessage, globalSettings?.accounting_whatsapp_link)} className="w-full bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] py-2 rounded-lg font-bold">
+          <button onClick={() => sendToWhatsApp(accountMessage, globalSettings?.accounting_whatsapp_link)} className="w-full bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] py-2.5 rounded-lg font-bold text-sm">
             نسخ وفتح جروب الحسابات 💰
           </button>
         </div>
       )}
-
-      {/* جدول الترايلات */}
-      <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl shadow-lg overflow-hidden">
-        <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
-          <h3 className="font-bold text-[#9BA5B5]">سجل الترايلات الحديثة</h3>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-right min-w-max text-sm">
-            <thead className="bg-[#0d1015] text-[#6B7A90]">
-              <tr><th className="p-4">الأسرة / الطالب</th><th className="p-4">المعلم</th><th className="p-4">التاريخ</th><th className="p-4 text-center">الحالة</th><th className="p-4 text-center">الإجراءات</th></tr>
-            </thead>
-            <tbody className="divide-y divide-[#232936]">
-              {trials.map((trial) => {
-                const overdue = trial.status === 'pending' && isOverdue(trial.trial_date);
-                return (
-                  <tr key={trial.id} className="hover:bg-[#1b212b]/50">
-                    <td className="p-4">
-                      <div className="font-bold text-white">{trial.student_name}</div>
-                      <div className="text-xs text-gray-500">بواسطة: {trial.created_by_user || 'غير معروف'}</div>
-                    </td>
-                    <td className="p-4 text-[#C5A059] font-semibold">{trial.teachers?.full_name}</td>
-                    <td className={`p-4 font-semibold ${overdue ? 'text-red-400' : 'text-gray-300'}`}>
-                      {trial.trial_date}
-                      {overdue && <span className="text-xs block">⚠️ متأخر</span>}
-                    </td>
-                    <td className="p-4 text-center">
-                      {trial.status === 'pending' && <span className="bg-blue-900/40 text-blue-400 px-2 py-1 rounded text-xs font-bold">في الانتظار</span>}
-                      {trial.status === 'success' && <span className="bg-emerald-900/40 text-emerald-400 px-2 py-1 rounded text-xs font-bold">اشترك</span>}
-                      {trial.status === 'failed' && <span className="bg-red-900/40 text-red-400 px-2 py-1 rounded text-xs font-bold">فشل</span>}
-                    </td>
-                    <td className="p-4 flex justify-center gap-2">
-                      {trial.status === 'pending' && (
-                        <>
-                          <button onClick={() => setSubscribingTrial(trial)} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors">نجح 🍀</button>
-                          <button onClick={() => handleFailTrial(trial.id)} className="bg-orange-600/20 hover:bg-orange-600 text-orange-400 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors">فشل ❌</button>
-                        </>
-                      )}
-                      <button onClick={() => handleDeleteTrial(trial.id)} className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors">🗑️</button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
     </div>
   );
 }
