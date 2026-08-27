@@ -1,3 +1,4 @@
+// المسار: app/dashboard/trials/page.tsx
 "use client";
 
 import { useState, useEffect } from 'react';
@@ -12,7 +13,9 @@ export default function Trials() {
   const [trials, setTrials] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
   const [globalSettings, setGlobalSettings] = useState<any>(null);
+  
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
+  const [currentUserId, setCurrentUserId] = useState<string>(''); // 👈 لحفظ ID المشرف
 
   // حالات الفورم والذاكرة
   const [rawMessage, setRawMessage] = useState('');
@@ -91,6 +94,7 @@ export default function Trials() {
   const fetchInitialData = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
+      setCurrentUserId(user.id); // 👈 التقاط الـ ID للعزل الأمني
       const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
       if (profile) setCurrentUser(profile.full_name || 'موظف');
     }
@@ -108,7 +112,15 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
-  // 🛡️ الاتصال الآمن بالسيرفر بدلاً من الاتصال المباشر بـ Groq
+  // دالة تحويل البيانات لتجنب مشكلة [object Object]
+  const parseSafeString = (val: any) => {
+    if (!val) return '';
+    if (typeof val === 'string') return val;
+    if (typeof val === 'object') return Object.values(val).join(' - ');
+    return String(val);
+  };
+
+  // 🛡️ الاتصال الآمن بالسيرفر
   const handleSmartParse = async () => {
     if (!rawMessage) return showToast("يرجى لصق رسالة الترايل أولاً!", "error");
     setLoading(true);
@@ -122,14 +134,16 @@ export default function Trials() {
       const parsed = await response.json();
       if (!response.ok) throw new Error(parsed.error || "تعذر الاتصال بالذكاء الاصطناعي");
 
-      if(parsed.studentInfo) setStudentInfo(parsed.studentInfo);
-      if(parsed.subjects) setSubjects(parsed.subjects);
-      if(parsed.studentTime) setStudentTime(parsed.studentTime);
-      if(parsed.localTime) setLocalTime(parsed.localTime);
-      if(parsed.trialDay) setTrialDay(parsed.trialDay);
+      // استخدام الدالة الآمنة لفك التشفير
+      if(parsed.studentInfo) setStudentInfo(parseSafeString(parsed.studentInfo));
+      if(parsed.subjects) setSubjects(parseSafeString(parsed.subjects));
+      if(parsed.studentTime) setStudentTime(parseSafeString(parsed.studentTime));
+      if(parsed.localTime) setLocalTime(parseSafeString(parsed.localTime));
+      if(parsed.trialDay) setTrialDay(parseSafeString(parsed.trialDay));
 
       if (parsed.teacherName) {
-        const matched = teachers.find(t => t.full_name.includes(parsed.teacherName) || parsed.teacherName.includes(t.full_name.split(' ')[0]));
+        const tNameStr = parseSafeString(parsed.teacherName);
+        const matched = teachers.find(t => t.full_name.includes(tNameStr) || tNameStr.includes(t.full_name.split(' ')[0]));
         if (matched) setTeacherId(matched.id);
       }
 
@@ -150,6 +164,7 @@ export default function Trials() {
 
     const { error } = await supabase.from('trials').insert([{ 
       id: uniqueId, 
+      supervisor_id: currentUserId, // 👈 زرع بصمة المشرف
       student_name: studentInfo,
       subjects: subjects,
       teacher_id: teacherId, 
@@ -195,7 +210,9 @@ export default function Trials() {
     e.preventDefault();
     if (!sessionsCount || !hourlyRate) return showToast('يرجى إكمال التفاصيل المالية', 'error');
     
+    // 👈 حفظ الطالب بـ supervisor_id
     const { data: newStudent, error: studentError } = await supabase.from('students').insert([{
+      supervisor_id: currentUserId,
       full_name: subscribingTrial.student_name,
       subjects: subscribingTrial.subjects,
       teacher_id: subscribingTrial.teacher_id,
