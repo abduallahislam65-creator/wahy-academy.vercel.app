@@ -1,7 +1,7 @@
 // المسار: app/dashboard/teachers/page.tsx
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
 const supabase = createClient(
@@ -13,9 +13,11 @@ export default function Teachers() {
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [showTrash, setShowTrash] = useState(false);
+  const [searchQuery, setSearchQuery] = useState(''); // 👈 حالة البحث الذكي
   
   // حالات الفورم (إضافة معلم)
   const [fullName, setFullName] = useState('');
+  const [gender, setGender] = useState('male'); // 👈 حالة الجنس
   const [subjects, setSubjects] = useState(''); 
   const [zoomLink, setZoomLink] = useState('');
   const [whatsappLink, setWhatsappLink] = useState('');
@@ -24,6 +26,7 @@ export default function Teachers() {
   // حالات التعديل (Modal)
   const [editingTeacher, setEditingTeacher] = useState<any | null>(null);
   const [editFullName, setEditFullName] = useState('');
+  const [editGender, setEditGender] = useState('male'); // 👈 حالة الجنس في التعديل
   const [editSubjects, setEditSubjects] = useState('');
   const [editZoomLink, setEditZoomLink] = useState('');
   const [editWhatsappLink, setEditWhatsappLink] = useState('');
@@ -39,6 +42,7 @@ export default function Teachers() {
 
   useEffect(() => {
     fetchInitialData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
 
   const fetchInitialData = async () => {
@@ -58,6 +62,12 @@ export default function Teachers() {
     if (data) setTeachers(data);
   };
 
+  // 👈 فلترة المعلمين للبحث الفوري
+  const filteredTeachers = useMemo(() => {
+    if (!searchQuery) return teachers;
+    return teachers.filter(t => t.full_name?.toLowerCase().includes(searchQuery.toLowerCase()));
+  }, [teachers, searchQuery]);
+
   const handleAddTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fullName) return showToast('يرجى إدخال اسم المعلم', 'error');
@@ -68,6 +78,7 @@ export default function Teachers() {
     const { error } = await supabase.from('teachers').insert([{
       supervisor_id: currentUserId,
       full_name: fullName,
+      gender: gender, // 👈 حفظ الجنس
       subjects: subjectsArray,
       zoom_link: zoomLink,
       whatsapp_group_link: whatsappLink,
@@ -77,7 +88,7 @@ export default function Teachers() {
 
     if (!error) {
       showToast('تمت إضافة المعلم بنجاح!', 'success');
-      setFullName(''); setSubjects(''); setZoomLink(''); setWhatsappLink('');
+      setFullName(''); setGender('male'); setSubjects(''); setZoomLink(''); setWhatsappLink('');
       fetchTeachers();
     } else {
       showToast('حدث خطأ أثناء الإضافة', 'error');
@@ -89,6 +100,7 @@ export default function Teachers() {
   const openEditModal = (teacher: any) => {
     setEditingTeacher(teacher);
     setEditFullName(teacher.full_name || '');
+    setEditGender(teacher.gender || 'male'); // 👈 جلب الجنس للتعديل
     setEditSubjects(teacher.subjects ? teacher.subjects.join(', ') : '');
     setEditZoomLink(teacher.zoom_link || '');
     setEditWhatsappLink(teacher.whatsapp_group_link || '');
@@ -106,6 +118,7 @@ export default function Teachers() {
       .from('teachers')
       .update({
         full_name: editFullName,
+        gender: editGender, // 👈 تحديث الجنس
         subjects: subjectsArray,
         zoom_link: editZoomLink,
         whatsapp_group_link: editWhatsappLink
@@ -199,9 +212,16 @@ export default function Teachers() {
           <form onSubmit={handleAddTeacher} className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
             <div>
               <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم المعلم</label>
-              <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="مثال: أ. أحمد محمود" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-3 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" required />
+              <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="مثال: أحمد محمود" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-3 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" required />
             </div>
             <div>
+              <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">النوع</label>
+              <select value={gender} onChange={(e) => setGender(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-3 rounded-lg text-sm appearance-none focus:outline-none focus:border-[#C5A059]">
+                <option value="male">ذكر (أستاذ)</option>
+                <option value="female">أنثى (أستاذة)</option>
+              </select>
+            </div>
+            <div className="col-span-1 md:col-span-2">
               <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المواد التي يدرسها (افصل بينها بفاصلة)</label>
               <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} placeholder="مثال: قرآن, لغة عربية, إسلاميات" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-3 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
             </div>
@@ -222,11 +242,23 @@ export default function Teachers() {
         </div>
       )}
 
+      {/* 👈 شريط البحث الذكي */}
+      <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 shadow-lg flex items-center gap-3">
+        <span className="text-xl">🔍</span>
+        <input 
+          type="text" 
+          value={searchQuery} 
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="ابحث عن معلم بالاسم..." 
+          className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
+        />
+      </div>
+
       {/* جدول المعلمين */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg overflow-hidden">
         <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
           <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5]">
-            {showTrash ? 'المعلمون في سلة المحذوفات' : 'قائمة المعلمين المسجلين'} ({teachers.length})
+            {showTrash ? 'المعلمون في سلة المحذوفات' : 'قائمة المعلمين المسجلين'} ({filteredTeachers.length})
           </h3>
         </div>
         <div className="overflow-x-auto">
@@ -241,9 +273,16 @@ export default function Teachers() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#232936]">
-              {teachers.map((teacher) => (
+              {/* 👈 استخدام المصفوفة المفلترة للبحث */}
+              {filteredTeachers.map((teacher) => (
                 <tr key={teacher.id} className={`hover:bg-[#1b212b]/50 ${!teacher.is_active ? 'opacity-60' : ''}`}>
-                  <td className="p-4 font-bold text-white whitespace-nowrap">{teacher.full_name}</td>
+                  <td className="p-4 font-bold text-white whitespace-nowrap flex items-center gap-2">
+                    {/* 👈 وسام أستاذ / أستاذة */}
+                    <span className={`text-[10px] px-2 py-0.5 rounded-full ${teacher.gender === 'female' ? 'bg-pink-900/30 text-pink-400 border border-pink-900/50' : 'bg-blue-900/30 text-blue-400 border border-blue-900/50'}`}>
+                      {teacher.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                    </span>
+                    {teacher.full_name}
+                  </td>
                   <td className="p-4 text-gray-400">
                     {teacher.subjects && teacher.subjects.length > 0 ? teacher.subjects.join(' • ') : 'لم يتم التحديد'}
                   </td>
@@ -303,9 +342,9 @@ export default function Teachers() {
               ))}
             </tbody>
           </table>
-          {teachers.length === 0 && (
+          {filteredTeachers.length === 0 && (
             <div className="p-8 text-center text-gray-500 font-bold text-sm">
-              {showTrash ? 'سلة المحذوفات فارغة.' : 'لا يوجد معلمون مسجلون بعد.'}
+              {searchQuery ? 'لا توجد نتائج مطابقة للبحث.' : (showTrash ? 'سلة المحذوفات فارغة.' : 'لا يوجد معلمون مسجلون بعد.')}
             </div>
           )}
         </div>
@@ -319,15 +358,28 @@ export default function Teachers() {
               ✏️ تعديل بيانات المعلم
             </h2>
             <form onSubmit={handleUpdateTeacher} className="space-y-4">
-              <div>
-                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم المعلم</label>
-                <input 
-                  type="text" 
-                  value={editFullName} 
-                  onChange={(e) => setEditFullName(e.target.value)} 
-                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
-                  required 
-                />
+              <div className="flex gap-4">
+                <div className="w-2/3">
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم المعلم</label>
+                  <input 
+                    type="text" 
+                    value={editFullName} 
+                    onChange={(e) => setEditFullName(e.target.value)} 
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
+                    required 
+                  />
+                </div>
+                <div className="w-1/3">
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">النوع</label>
+                  <select 
+                    value={editGender} 
+                    onChange={(e) => setEditGender(e.target.value)} 
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm appearance-none focus:outline-none focus:border-[#C5A059]"
+                  >
+                    <option value="male">أستاذ</option>
+                    <option value="female">أستاذة</option>
+                  </select>
+                </div>
               </div>
               <div>
                 <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المواد (مفصولة بفاصلة)</label>
