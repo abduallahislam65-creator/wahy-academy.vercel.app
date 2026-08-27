@@ -36,6 +36,8 @@ ${rawMessage}`;
       body: JSON.stringify({
         model: "groq/compound",
         response_format: { type: "json_object" },
+        max_tokens: 500, // 👈 الحل السحري: منع النظام من حجز آلاف التوكنز وتجاوز الليميت
+        temperature: 0.1, // 👈 لتقليل الإبداع وجعل الـ JSON دقيقاً جداً وبدون أخطاء
         messages: [
           { role: "system", content: "You are a JSON data extractor. You must only return a flat JSON object where every single field value is a string." },
           { role: "user", content: prompt }
