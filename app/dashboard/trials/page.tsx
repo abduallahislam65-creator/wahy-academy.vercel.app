@@ -13,9 +13,8 @@ export default function Trials() {
   const [trials, setTrials] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
   const [globalSettings, setGlobalSettings] = useState<any>(null);
-  
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
-  const [currentUserId, setCurrentUserId] = useState<string>(''); // 👈 لحفظ ID المشرف
+  const [currentUserId, setCurrentUserId] = useState<string>(''); // 👈 بصمة المشرف للحماية الهرمية
 
   // حالات الفورم والذاكرة
   const [rawMessage, setRawMessage] = useState('');
@@ -94,7 +93,7 @@ export default function Trials() {
   const fetchInitialData = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-      setCurrentUserId(user.id); // 👈 التقاط الـ ID للعزل الأمني
+      setCurrentUserId(user.id);
       const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
       if (profile) setCurrentUser(profile.full_name || 'موظف');
     }
@@ -112,11 +111,16 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
-  // دالة تحويل البيانات لتجنب مشكلة [object Object]
+  // 💡 الحل الجذري لمشكلة [object Object]: فلتر ذكي يفكك البيانات مهما كان شكلها
   const parseSafeString = (val: any) => {
     if (!val) return '';
     if (typeof val === 'string') return val;
-    if (typeof val === 'object') return Object.values(val).join(' - ');
+    if (Array.isArray(val)) {
+      return val.map(item => typeof item === 'object' ? Object.values(item).join(' ') : item).join(' و ');
+    }
+    if (typeof val === 'object') {
+      return Object.values(val).join(' - ');
+    }
     return String(val);
   };
 
@@ -134,7 +138,7 @@ export default function Trials() {
       const parsed = await response.json();
       if (!response.ok) throw new Error(parsed.error || "تعذر الاتصال بالذكاء الاصطناعي");
 
-      // استخدام الدالة الآمنة لفك التشفير
+      // نمرر البيانات عبر الفلتر الذكي قبل وضعها في الحقول
       if(parsed.studentInfo) setStudentInfo(parseSafeString(parsed.studentInfo));
       if(parsed.subjects) setSubjects(parseSafeString(parsed.subjects));
       if(parsed.studentTime) setStudentTime(parseSafeString(parsed.studentTime));
@@ -142,8 +146,8 @@ export default function Trials() {
       if(parsed.trialDay) setTrialDay(parseSafeString(parsed.trialDay));
 
       if (parsed.teacherName) {
-        const tNameStr = parseSafeString(parsed.teacherName);
-        const matched = teachers.find(t => t.full_name.includes(tNameStr) || tNameStr.includes(t.full_name.split(' ')[0]));
+        const safeTeacherName = parseSafeString(parsed.teacherName);
+        const matched = teachers.find(t => t.full_name.includes(safeTeacherName) || safeTeacherName.includes(t.full_name.split(' ')[0]));
         if (matched) setTeacherId(matched.id);
       }
 
@@ -164,7 +168,7 @@ export default function Trials() {
 
     const { error } = await supabase.from('trials').insert([{ 
       id: uniqueId, 
-      supervisor_id: currentUserId, // 👈 زرع بصمة المشرف
+      supervisor_id: currentUserId, // 👈 حفظ بصمة المشرف
       student_name: studentInfo,
       subjects: subjects,
       teacher_id: teacherId, 
@@ -210,9 +214,8 @@ export default function Trials() {
     e.preventDefault();
     if (!sessionsCount || !hourlyRate) return showToast('يرجى إكمال التفاصيل المالية', 'error');
     
-    // 👈 حفظ الطالب بـ supervisor_id
     const { data: newStudent, error: studentError } = await supabase.from('students').insert([{
-      supervisor_id: currentUserId,
+      supervisor_id: currentUserId, // 👈 حفظ بصمة المشرف عند تحول الترايل لطالب
       full_name: subscribingTrial.student_name,
       subjects: subscribingTrial.subjects,
       teacher_id: subscribingTrial.teacher_id,
