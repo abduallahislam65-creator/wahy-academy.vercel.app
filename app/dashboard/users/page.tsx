@@ -1,9 +1,9 @@
+// المسار: app/dashboard/users/page.tsx
 "use client";
 
 import { useState, useEffect } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { createSystemUser } from './actions';
-import { useRouter } from 'next/navigation';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || '',
@@ -11,7 +11,6 @@ const supabase = createClient(
 );
 
 export default function UsersMasterRoom() {
-  const router = useRouter();
   const [profiles, setProfiles] = useState<any[]>([]);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -64,15 +63,10 @@ export default function UsersMasterRoom() {
     else { alert('تم تحديث البيانات بنجاح! ✅'); setEditingUser(null); fetchProfiles(); }
   };
 
-  const handleLogout = async () => {
-    await supabase.auth.signOut();
-    router.push('/');
-  };
-
-  // 🛑 شاشة الحماية التي تمنع أي مشرف من الدخول
+  // 🛑 شاشة الحماية للمشرفين
   if (isMaster === false) {
     return (
-      <div className="min-h-screen bg-[#12151c] flex flex-col items-center justify-center text-center p-6 font-cairo">
+      <div className="min-h-[70vh] flex flex-col items-center justify-center text-center p-6">
         <div className="bg-red-900/20 border border-red-900/50 p-8 rounded-2xl max-w-md shadow-2xl">
           <h2 className="text-2xl font-bold text-red-400 mb-2">منطقة محظورة 🛑</h2>
           <p className="text-gray-400 text-sm mb-6">عذراً، هذه الغرفة مخصصة للرئيس التنفيذي (المدير العام) فقط.</p>
@@ -82,125 +76,105 @@ export default function UsersMasterRoom() {
     );
   }
 
-  if (isMaster === null) return <div className="min-h-screen bg-[#12151c] flex items-center justify-center text-[#C5A059] font-bold font-cairo text-xl">جاري التحقق... 🔐</div>;
+  if (isMaster === null) return <div className="text-center py-20 text-[#C5A059] font-bold text-xl animate-pulse">جاري التحقق الأمني... 🔐</div>;
 
   return (
-    <>
-      <style dangerouslySetInnerHTML={{__html: `
-        @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap');
-        .font-cairo { font-family: 'Cairo', sans-serif; }
-        .bg-royal-wall { background-color: #12151c; background-image: repeating-linear-gradient(to right, transparent, transparent 80px, rgba(255, 255, 255, 0.015) 80px, rgba(255, 255, 255, 0.015) 81px), radial-gradient(circle at center top, #1a1f29 0%, #0a0c10 100%); }
-      `}} />
-      <div className="min-h-screen bg-royal-wall font-cairo text-white flex" dir="rtl">
-        
-        {/* القائمة الجانبية (بما أن هذه الصفحة للمدير فقط، الزر سيكون ظاهراً دائماً هنا) */}
-        <aside className="w-64 bg-[#161a22]/95 border-l border-[#232936] backdrop-blur-sm hidden md:flex flex-col justify-between">
-          <div>
-            <div className="p-6 border-b border-[#232936] flex items-center gap-3">
-              <img src="/Logo.png" alt="Wahy Academy" className="w-10 h-10 drop-shadow-[0_2px_5px_rgba(0,0,0,0.5)]" />
-              <h2 className="text-xl font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">أكاديمية وحي</h2>
-            </div>
-            <nav className="p-4 space-y-2">
-              <a href="/dashboard" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">الرئيسية</a>
-              <a href="/dashboard/students" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">إدارة الطلاب</a>
-              <a href="/dashboard/teachers" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">إدارة المعلمين</a>
-              <a href="/dashboard/trials" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">الحصص التجريبية</a>
-              <a href="/dashboard/schedule" className="flex items-center gap-3 text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white px-4 py-3 rounded-lg transition-colors font-semibold">الجدول والمراسلة</a>
-              <a href="/dashboard/users" className="flex items-center gap-3 bg-red-900/20 text-red-400 px-4 py-3 rounded-lg border border-red-900/50 font-semibold shadow-inner mt-4">👑 إدارة الصلاحيات (ماستر)</a>
-            </nav>
-          </div>
-          <div className="p-4 border-t border-[#232936]">
-            <button onClick={handleLogout} className="w-full bg-red-600/10 hover:bg-red-600/20 text-red-400 border border-red-600/30 font-bold px-4 py-3 rounded-xl transition-colors flex items-center justify-center gap-2">تسجيل خروج 🚪</button>
-          </div>
-        </aside>
-
-        <main className="flex-1 flex flex-col z-10 relative h-screen overflow-hidden">
-          <header className="bg-[#161a22]/80 backdrop-blur-md border-b border-[#232936] p-4 flex justify-between items-center shadow-md">
-            <h1 className="text-xl font-bold text-gray-200">إدارة الحسابات والصلاحيات التنفيذية</h1>
-          </header>
-          <div className="p-6 md:p-8 space-y-6 overflow-y-auto h-full pb-20">
-            <div className="bg-[#161a22]/90 border border-red-900/30 rounded-xl p-6 shadow-[0_0_15px_rgba(220,38,38,0.1)]">
-              <h2 className="text-lg font-bold text-red-400 mb-4">إنشاء حساب تنفيذي جديد</h2>
-              <form onSubmit={handleAddUser} className="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
-                <div>
-                  <label className="block text-[#9BA5B5] text-sm font-bold mb-2">اسم المستخدم</label>
-                  <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2 rounded-lg" required />
-                </div>
-                <div>
-                  <label className="block text-[#9BA5B5] text-sm font-bold mb-2">البريد الإلكتروني</label>
-                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2 rounded-lg" required />
-                </div>
-                <div>
-                  <label className="block text-[#9BA5B5] text-sm font-bold mb-2">كلمة المرور</label>
-                  <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2 rounded-lg" required />
-                </div>
-                <div>
-                  <label className="block text-[#9BA5B5] text-sm font-bold mb-2">الصلاحية</label>
-                  <select value={role} onChange={(e) => setRole(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2 rounded-lg">
-                    <option value="supervisor">مشرف (Supervisor)</option>
-                    <option value="teacher">معلم (Teacher)</option>
-                    <option value="master">مدير عام (Master)</option>
-                  </select>
-                </div>
-                <div>
-                  <button type="submit" disabled={loading} className="w-full bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/50 font-bold px-4 py-2 rounded-lg">+ إنشاء الحساب</button>
-                </div>
-              </form>
-            </div>
-
-            {editingUser && (
-              <div className="bg-[#1b212b] border border-[#C5A059]/50 rounded-xl p-6 shadow-xl">
-                <h3 className="text-md font-bold text-[#C5A059] mb-4">تعديل بيانات المستخدم: {editingUser.full_name}</h3>
-                <form onSubmit={handleUpdateUser} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-                  <div>
-                    <label className="block text-gray-300 text-sm mb-2">الاسم الجديد</label>
-                    <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg" required />
-                  </div>
-                  <div>
-                    <label className="block text-gray-300 text-sm mb-2">الصلاحية الجديدة</label>
-                    <select value={editRole} onChange={(e) => setEditRole(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg">
-                      <option value="supervisor">مشرف (Supervisor)</option>
-                      <option value="teacher">معلم (Teacher)</option>
-                      <option value="master">مدير عام (Master)</option>
-                    </select>
-                  </div>
-                  <div className="flex gap-2">
-                    <button type="submit" className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-lg flex-1">حفظ</button>
-                    <button type="button" onClick={() => setEditingUser(null)} className="bg-gray-700 hover:bg-gray-600 text-white font-bold px-4 py-2 rounded-lg">إلغاء</button>
-                  </div>
-                </form>
-              </div>
-            )}
-
-            <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl shadow-lg overflow-hidden">
-              <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50">
-                <h3 className="font-bold text-[#9BA5B5]">سجل المستخدمين في النظام</h3>
-              </div>
-              <table className="w-full text-right">
-                <thead className="bg-[#0d1015] text-[#6B7A90] text-sm">
-                  <tr><th className="p-4">الاسم</th><th className="p-4">الصلاحية</th><th className="p-4">الحالة</th><th className="p-4">الإجراءات</th></tr>
-                </thead>
-                <tbody className="divide-y divide-[#232936]">
-                  {profiles.map(p => (
-                    <tr key={p.id} className="hover:bg-[#1b212b]/50">
-                      <td className="p-4 font-bold text-white">{p.full_name}</td>
-                      <td className="p-4">
-                        <span className={`px-3 py-1 rounded-full text-xs font-bold border ${p.role === 'master' ? 'bg-red-900/30 text-red-400 border-red-900/50' : p.role === 'teacher' ? 'bg-blue-900/30 text-blue-400 border-blue-900/50' : 'bg-orange-900/30 text-orange-400 border-orange-900/50'}`}>
-                          {p.role === 'master' ? 'مدير عام' : p.role === 'teacher' ? 'معلم' : 'مشرف'}
-                        </span>
-                      </td>
-                      <td className="p-4 text-emerald-400 text-sm font-bold">نشط</td>
-                      <td className="p-4">
-                        <button onClick={() => { setEditingUser(p); setEditName(p.full_name); setEditRole(p.role); }} className="bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/40 px-3 py-1 rounded-lg text-xs font-bold transition-colors">تعديل ✏️</button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </main>
+    <div className="space-y-6 pb-12">
+      
+      {/* عنوان الصفحة */}
+      <div className="flex justify-between items-center">
+        <h1 className="text-xl font-bold text-gray-200">إدارة الحسابات والصلاحيات التنفيذية</h1>
       </div>
-    </>
+
+      {/* فورم إنشاء حساب */}
+      <div className="bg-[#161a22] border border-red-900/30 rounded-xl p-6 shadow-lg">
+        <h2 className="text-lg font-bold text-red-400 mb-4">إنشاء حساب تنفيذي جديد</h2>
+        <form onSubmit={handleAddUser} className="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
+          <div>
+            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">اسم المستخدم</label>
+            <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg focus:outline-none focus:border-red-500" required />
+          </div>
+          <div>
+            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">البريد الإلكتروني</label>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg focus:outline-none focus:border-red-500" required />
+          </div>
+          <div>
+            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">كلمة المرور</label>
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg focus:outline-none focus:border-red-500" required />
+          </div>
+          <div>
+            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">الصلاحية</label>
+            <select value={role} onChange={(e) => setRole(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg outline-none">
+              <option value="supervisor">مشرف (Supervisor)</option>
+              <option value="teacher">معلم (Teacher)</option>
+              <option value="master">مدير عام (Master)</option>
+            </select>
+          </div>
+          <div>
+            <button type="submit" disabled={loading} className="w-full bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/50 font-bold px-4 py-2.5 rounded-lg transition-colors">+ إنشاء الحساب</button>
+          </div>
+        </form>
+      </div>
+
+      {/* مودال أو فورم التعديل */}
+      {editingUser && (
+        <div className="bg-[#1b212b] border border-[#C5A059]/50 rounded-xl p-6 shadow-xl">
+          <h3 className="text-md font-bold text-[#C5A059] mb-4">تعديل بيانات المستخدم: {editingUser.full_name}</h3>
+          <form onSubmit={handleUpdateUser} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            <div>
+              <label className="block text-gray-300 text-sm mb-2">الاسم الجديد</label>
+              <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg" required />
+            </div>
+            <div>
+              <label className="block text-gray-300 text-sm mb-2">الصلاحية الجديدة</label>
+              <select value={editRole} onChange={(e) => setEditRole(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg">
+                <option value="supervisor">مشرف (Supervisor)</option>
+                <option value="teacher">معلم (Teacher)</option>
+                <option value="master">مدير عام (Master)</option>
+              </select>
+            </div>
+            <div className="flex gap-2">
+              <button type="submit" className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-lg flex-1">حفظ</button>
+              <button type="button" onClick={() => setEditingUser(null)} className="bg-gray-700 hover:bg-gray-600 text-white font-bold px-4 py-2 rounded-lg">إلغاء</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* جدول المستخدمين */}
+      <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg overflow-hidden">
+        <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50">
+          <h3 className="font-bold text-[#9BA5B5]">سجل المستخدمين في النظام</h3>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-right min-w-max text-sm">
+            <thead className="bg-[#0d1015] text-[#6B7A90]">
+              <tr>
+                <th className="p-4">الاسم</th>
+                <th className="p-4">الصلاحية</th>
+                <th className="p-4">الحالة</th>
+                <th className="p-4 text-center">الإجراءات</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#232936]">
+              {profiles.map(p => (
+                <tr key={p.id} className="hover:bg-[#1b212b]/50">
+                  <td className="p-4 font-bold text-white">{p.full_name}</td>
+                  <td className="p-4">
+                    <span className={`px-3 py-1 rounded-full text-xs font-bold border ${p.role === 'master' ? 'bg-red-900/30 text-red-400 border-red-900/50' : p.role === 'teacher' ? 'bg-blue-900/30 text-blue-400 border-blue-900/50' : 'bg-orange-900/30 text-orange-400 border-orange-900/50'}`}>
+                      {p.role === 'master' ? 'مدير عام' : p.role === 'teacher' ? 'معلم' : 'مشرف'}
+                    </span>
+                  </td>
+                  <td className="p-4 text-emerald-400 text-sm font-bold">نشط</td>
+                  <td className="p-4 text-center">
+                    <button onClick={() => { setEditingUser(p); setEditName(p.full_name); setEditRole(p.role); }} className="bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/40 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">تعديل ✏️</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
   );
 }
