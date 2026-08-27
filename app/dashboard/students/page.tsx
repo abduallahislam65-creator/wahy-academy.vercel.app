@@ -13,6 +13,7 @@ export default function Students() {
   const [students, setStudents] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
+  const [currentUserId, setCurrentUserId] = useState<string>(''); // 👈 السطر الجديد لحفظ ID المشرف
 
   // حالات فورم إضافة طالب يدوي
   const [fullName, setFullName] = useState('');
@@ -37,6 +38,7 @@ export default function Students() {
   const fetchInitialData = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
+      setCurrentUserId(user.id); // 👈 التقاط بصمة المشرف
       const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
       if (profile) setCurrentUser(profile.full_name || 'موظف');
     }
@@ -59,6 +61,7 @@ export default function Students() {
     setLoading(true);
 
     const { error } = await supabase.from('students').insert([{
+      supervisor_id: currentUserId, // 👈 السر هنا! زرع بصمة المشرف ليعمل نظام العزل الأمني
       full_name: fullName,
       age: age,
       subjects: subjects,
