@@ -11,6 +11,7 @@ const supabase = createClient(
 
 export default function Teachers() {
   const [teachers, setTeachers] = useState<any[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string>(''); // 👈 السطر الجديد لحفظ ID المشرف
   
   // حالات الفورم
   const [fullName, setFullName] = useState('');
@@ -28,8 +29,17 @@ export default function Teachers() {
   };
 
   useEffect(() => {
-    fetchTeachers();
+    fetchInitialData(); // 👈 تعديل بسيط لجلب بيانات المستخدم أولاً
   }, []);
+
+  // 👈 دالة جديدة لجلب الـ ID الخاص بمن يسجل الدخول الآن
+  const fetchInitialData = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      setCurrentUserId(user.id);
+    }
+    fetchTeachers();
+  };
 
   const fetchTeachers = async () => {
     const { data } = await supabase.from('teachers').select('*').order('created_at', { ascending: false });
@@ -45,6 +55,7 @@ export default function Teachers() {
     const subjectsArray = subjects.split(',').map(s => s.trim()).filter(s => s !== '');
 
     const { error } = await supabase.from('teachers').insert([{
+      supervisor_id: currentUserId, // 👈 السر هنا! زرع بصمة المشرف ليعمل الـ RLS
       full_name: fullName,
       subjects: subjectsArray,
       zoom_link: zoomLink,
