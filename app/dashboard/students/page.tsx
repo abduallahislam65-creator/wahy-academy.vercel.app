@@ -10,12 +10,12 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
 );
 
-// 🛡️ درع الحماية (Zod Schema): شروط صارمة لإدخال البيانات
+// 🛡️ درع الحماية (Zod Schema): تم إصلاح كود الـ Regex ليعمل بسلاسة
 const studentSchema = z.object({
   fullName: z.string()
     .min(3, { message: 'اسم الطالب يجب أن يكون 3 حروف على الأقل' })
     .max(50, { message: 'الاسم طويل جداً، الحد الأقصى 50 حرف' })
-    .regex(/^[\u0600-\u06FF\a-zA-Z\s]+$/, { message: 'الاسم يجب أن يحتوي على حروف فقط (بدون أرقام أو رموز)' }),
+    .regex(/^[\u0600-\u06FFa-zA-Z\s]+$/, { message: 'الاسم يجب أن يحتوي على حروف فقط (بدون أرقام أو رموز)' }),
   age: z.string().max(20, { message: 'العمر المدخل غير منطقي' }).optional(),
   subjects: z.string().max(100, { message: 'المواد المدخلة تتجاوز الحد المسموح' }).optional(),
   teacherId: z.string().min(1, { message: 'يجب اختيار المعلم' }),
@@ -32,10 +32,12 @@ export default function Students() {
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [showTrash, setShowTrash] = useState(false);
   
+  // 👈 حالات الفلاتر والبحث المتقدم
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterTeacher, setFilterTeacher] = useState('all');
 
+  // 👈 حالات نظام الدفعات (Pagination)
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 25;
 
@@ -90,6 +92,7 @@ export default function Students() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
 
+  // العودة للصفحة الأولى وتفريغ التحديد عند تغيير الفلاتر
   useEffect(() => {
     setCurrentPage(1);
     setSelectedStudents([]);
@@ -125,6 +128,7 @@ export default function Students() {
     if (data) setStudents(data);
   };
 
+  // 👈 تطبيق الفلاتر المتقدمة
   const filteredStudents = useMemo(() => {
     let filtered = students;
     if (searchQuery) filtered = filtered.filter(s => s.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
@@ -133,6 +137,7 @@ export default function Students() {
     return filtered;
   }, [students, searchQuery, filterStatus, filterTeacher]);
 
+  // 👈 تطبيق نظام الدفعات (Pagination)
   const paginatedStudents = useMemo(() => {
     const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
     return filteredStudents.slice(startIndex, startIndex + ITEMS_PER_PAGE);
@@ -333,6 +338,7 @@ export default function Students() {
     }
   };
 
+  // 👈 دالة الحذف النهائي الفردي (Hard Delete)
   const handleHardDeleteSingle = async (studentId: string) => {
     if (!confirm('⚠️ تحذير: سيتم مسح هذا الطالب نهائياً من قاعدة البيانات. هل أنت متأكد؟')) return;
     
@@ -346,6 +352,7 @@ export default function Students() {
     }
   };
 
+  // 👈 دالة إفراغ السلة بالكامل (Empty Trash)
   const handleEmptyTrash = async () => {
     if (!confirm('🚨 تحذير خطير: سيتم مسح جميع الطلاب في السلة نهائياً ولا يمكن استرجاعهم! هل تريد الاستمرار؟')) return;
     if (!confirm('تأكيد أخير: هل أنت متأكد 100% من تنظيف السلة بالكامل؟ 🧨')) return;
@@ -374,12 +381,14 @@ export default function Students() {
   return (
     <div className="space-y-6 pb-24">
       
+      {/* نظام الإشعارات */}
       {toast.msg && (
         <div className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-full shadow-2xl font-bold text-sm flex items-center gap-2 ${toast.type === 'success' ? 'bg-emerald-500 text-white border border-emerald-400' : 'bg-red-500 text-white border border-red-400'}`}>
           <span>{toast.type === 'success' ? '✅' : '⚠️'}</span> {toast.msg}
         </div>
       )}
 
+      {/* الشريط العائم للعمليات الجماعية */}
       {selectedStudents.length > 0 && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-[#161a22] border border-[#C5A059] shadow-[0_10px_40px_rgba(0,0,0,0.6)] rounded-2xl px-4 py-3 flex items-center justify-between sm:justify-center gap-3 sm:gap-6 w-[95%] sm:w-auto overflow-x-auto whitespace-nowrap">
           <span className="bg-[#C5A059] text-[#12151c] font-bold px-3 py-1.5 rounded-lg text-sm">
@@ -402,6 +411,7 @@ export default function Students() {
         </div>
       )}
 
+      {/* شريط العنوان وزر سلة المحذوفات */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-200">
@@ -412,6 +422,7 @@ export default function Students() {
           </p>
         </div>
         <div className="flex gap-2">
+          {/* 👈 زر إفراغ السلة (يظهر فقط داخل السلة) */}
           {showTrash && students.length > 0 && (
             <button
               onClick={handleEmptyTrash}
@@ -434,6 +445,7 @@ export default function Students() {
         </div>
       </div>
       
+      {/* إضافة طالب يدوي */}
       {!showTrash && (
         <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg">
           <h2 className="text-base sm:text-lg font-bold text-white mb-4 flex items-center gap-2">
@@ -492,7 +504,7 @@ export default function Students() {
 
             <div className="col-span-1 md:col-span-2">
               <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">رابط جروب الأسرة (WhatsApp)</label>
-              <input type="text" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
+              <input type="url" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
             </div>
             <div className="col-span-1 md:col-span-4 mt-2">
               <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-[#C5A059] to-[#D4AF37] hover:from-[#D4AF37] hover:to-[#C5A059] text-[#12151c] font-bold px-4 py-3 rounded-lg flex items-center justify-center gap-2 text-sm sm:text-base">
@@ -503,6 +515,7 @@ export default function Students() {
         </div>
       )}
 
+      {/* 👈 شريط الفلاتر والبحث المتقدم */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg space-y-4">
         <div className="flex justify-between items-center border-b border-[#232936] pb-3">
           <h3 className="text-sm font-bold text-[#9BA5B5] flex items-center gap-2">
@@ -543,6 +556,7 @@ export default function Students() {
         </div>
       </div>
 
+      {/* جدول الطلاب */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg overflow-hidden">
         <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
           <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5]">
@@ -663,6 +677,7 @@ export default function Students() {
         )}
       </div>
 
+      {/* نافذة التعديل المنبثقة (Edit Modal) */}
       {editingStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto">
@@ -741,7 +756,7 @@ export default function Students() {
               <div>
                 <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">جروب WhatsApp</label>
                 <input 
-                  type="text" 
+                  type="url" 
                   value={editFamilyGroupLink} 
                   onChange={(e) => setEditFamilyGroupLink(e.target.value)} 
                   className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" 
