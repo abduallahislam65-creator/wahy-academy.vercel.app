@@ -104,7 +104,6 @@ export default function Students() {
 
   const filteredStudents = useMemo(() => {
     if (!searchQuery) return students;
-    // 👈 تم التعديل هنا لـ student_name
     return students.filter(s => s.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
   }, [students, searchQuery]);
 
@@ -175,9 +174,11 @@ export default function Students() {
     if (!fullName || !teacherId) return showToast('يرجى إدخال اسم الطالب واختيار المعلم', 'error');
     setLoading(true);
 
+    // 👈 التعديل السحري هنا لتجنب خطأ قاعدة البيانات
     const { data, error } = await supabase.from('students').insert([{
       supervisor_id: currentUserId,
-      student_name: fullName, // 👈 تم التعديل هنا
+      student_name: fullName,
+      family_name: fullName, // تم إضافة هذا السطر
       age: age || '', 
       subjects: subjects || '',
       teacher_id: teacherId,
@@ -210,7 +211,7 @@ export default function Students() {
 
   const openEditModal = (student: any) => {
     setEditingStudent(student);
-    setEditFullName(student.student_name || ''); // 👈 تم التعديل هنا
+    setEditFullName(student.student_name || ''); 
     setEditAge(student.age || '');
     setEditSubjects(student.subjects || '');
     setEditTeacherId(student.teacher_id || '');
@@ -232,7 +233,8 @@ export default function Students() {
     const { error } = await supabase
       .from('students')
       .update({
-        student_name: editFullName, // 👈 تم التعديل هنا
+        student_name: editFullName, 
+        family_name: editFullName, // 👈 تم إضافة هذا السطر هنا أيضا
         age: editAge || '',
         subjects: editSubjects || '',
         teacher_id: editTeacherId,
