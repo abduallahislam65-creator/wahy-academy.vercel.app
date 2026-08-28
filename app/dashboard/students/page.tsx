@@ -15,7 +15,15 @@ export default function Students() {
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [showTrash, setShowTrash] = useState(false);
+  
+  // 👈 حالات الفلاتر والبحث المتقدم
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterStatus, setFilterStatus] = useState('all');
+  const [filterTeacher, setFilterTeacher] = useState('all');
+
+  // 👈 حالات نظام الدفعات (Pagination)
+  const [currentPage, setCurrentPage] = useState(1);
+  const ITEMS_PER_PAGE = 25;
 
   const [selectedStudents, setSelectedStudents] = useState<string[]>([]);
   const [bulkLoading, setBulkLoading] = useState(false);
@@ -68,9 +76,11 @@ export default function Students() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
 
+  // العودة للصفحة الأولى وتفريغ التحديد عند تغيير الفلاتر
   useEffect(() => {
+    setCurrentPage(1);
     setSelectedStudents([]);
-  }, [showTrash, searchQuery]);
+  }, [searchQuery, filterStatus, filterTeacher, showTrash]);
 
   useEffect(() => {
     if (teacherId && teachers.length > 0) {
@@ -102,10 +112,22 @@ export default function Students() {
     if (data) setStudents(data);
   };
 
+  // 👈 تطبيق الفلاتر المتقدمة
   const filteredStudents = useMemo(() => {
-    if (!searchQuery) return students;
-    return students.filter(s => s.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
-  }, [students, searchQuery]);
+    let filtered = students;
+    if (searchQuery) filtered = filtered.filter(s => s.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
+    if (filterStatus !== 'all') filtered = filtered.filter(s => s.status === filterStatus);
+    if (filterTeacher !== 'all') filtered = filtered.filter(s => s.teacher_id === filterTeacher);
+    return filtered;
+  }, [students, searchQuery, filterStatus, filterTeacher]);
+
+  // 👈 تطبيق نظام الدفعات (Pagination)
+  const paginatedStudents = useMemo(() => {
+    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
+    return filteredStudents.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+  }, [filteredStudents, currentPage]);
+
+  const totalPages = Math.ceil(filteredStudents.length / ITEMS_PER_PAGE) || 1;
 
   const filteredTeachersCombobox = useMemo(() => {
     if (!teacherSearch) return teachers;
@@ -119,7 +141,7 @@ export default function Students() {
 
   const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.checked) {
-      setSelectedStudents(filteredStudents.map(s => s.id));
+      setSelectedStudents(paginatedStudents.map(s => s.id));
     } else {
       setSelectedStudents([]);
     }
@@ -174,11 +196,10 @@ export default function Students() {
     if (!fullName || !teacherId) return showToast('يرجى إدخال اسم الطالب واختيار المعلم', 'error');
     setLoading(true);
 
-    // 👈 التعديل السحري هنا لتجنب خطأ قاعدة البيانات
     const { data, error } = await supabase.from('students').insert([{
       supervisor_id: currentUserId,
       student_name: fullName,
-      family_name: fullName, // تم إضافة هذا السطر
+      family_name: fullName,
       age: age || '', 
       subjects: subjects || '',
       teacher_id: teacherId,
@@ -234,7 +255,7 @@ export default function Students() {
       .from('students')
       .update({
         student_name: editFullName, 
-        family_name: editFullName, // 👈 تم إضافة هذا السطر هنا أيضا
+        family_name: editFullName,
         age: editAge || '',
         subjects: editSubjects || '',
         teacher_id: editTeacherId,
@@ -267,6 +288,38 @@ export default function Students() {
     } else {
       showToast(`حدث خطأ أثناء الإجراء`, 'error');
     }
+  };
+
+  // 👈 دالة الحذف النهائي الفردي (Hard Delete)
+  const handleHardDeleteSingle = async (studentId: string) => {
+    if (!confirm('⚠️ تحذير: سيتم مسح هذا الطالب نهائياً من قاعدة البيانات. هل أنت متأكد؟')) return;
+    
+    const { error } = await supabase.from('students').delete().eq('id', studentId);
+    
+    if (!error) {
+      showToast('تم الحذف النهائي بنجاح 🧹', 'success');
+      fetchStudents();
+    } else {
+      showToast('حدث خطأ أثناء الحذف النهائي.', 'error');
+    }
+  };
+
+  // 👈 دالة إفراغ السلة بالكامل (Empty Trash)
+  const handleEmptyTrash = async () => {
+    if (!confirm('🚨 تحذير خطير: سيتم مسح جميع الطلاب في السلة نهائياً ولا يمكن استرجاعهم! هل تريد الاستمرار؟')) return;
+    if (!confirm('تأكيد أخير: هل أنت متأكد 100% من تنظيف السلة بالكامل؟ 🧨')) return;
+    
+    setBulkLoading(true);
+    const { error } = await supabase.from('students').delete().eq('is_deleted', true);
+    
+    if (!error) {
+      showToast('تم تنظيف السلة بالكامل! 🧹', 'success');
+      fetchStudents();
+      setSelectedStudents([]);
+    } else {
+      showToast('حدث خطأ أثناء تنظيف السلة.', 'error');
+    }
+    setBulkLoading(false);
   };
 
   const openWhatsApp = (link: string) => {
@@ -320,16 +373,28 @@ export default function Students() {
             {showTrash ? 'الطلاب المحذوفين مؤقتاً (يمكن استرجاعهم)' : 'إدارة بيانات الطلاب، الحالات، والمعلمين'}
           </p>
         </div>
-        <button
-          onClick={() => setShowTrash(!showTrash)}
-          className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${
-            showTrash 
-              ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' 
-              : 'bg-red-900/20 text-red-400 border border-red-900/50 hover:bg-red-900/40'
-          }`}
-        >
-          <span>{showTrash ? '🎓 عرض الطلاب النشطين' : '🗑️ سلة المحذوفات'}</span>
-        </button>
+        <div className="flex gap-2">
+          {/* 👈 زر إفراغ السلة (يظهر فقط داخل السلة) */}
+          {showTrash && students.length > 0 && (
+            <button
+              onClick={handleEmptyTrash}
+              disabled={bulkLoading}
+              className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2"
+            >
+              <span>🧨 تنظيف السلة</span>
+            </button>
+          )}
+          <button
+            onClick={() => setShowTrash(!showTrash)}
+            className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${
+              showTrash 
+                ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' 
+                : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'
+            }`}
+          >
+            <span>{showTrash ? '🎓 عرض الطلاب النشطين' : '🗑️ سلة المحذوفات'}</span>
+          </button>
+        </div>
       </div>
       
       {/* إضافة طالب يدوي */}
@@ -402,16 +467,45 @@ export default function Students() {
         </div>
       )}
 
-      {/* شريط البحث الذكي */}
-      <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 shadow-lg flex items-center gap-3">
-        <span className="text-xl">🔍</span>
-        <input 
-          type="text" 
-          value={searchQuery} 
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="ابحث عن طالب بالاسم..." 
-          className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
-        />
+      {/* 👈 شريط الفلاتر والبحث المتقدم */}
+      <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg space-y-4">
+        <div className="flex justify-between items-center border-b border-[#232936] pb-3">
+          <h3 className="text-sm font-bold text-[#9BA5B5] flex items-center gap-2">
+            <span className="text-lg">🎛️</span> أدوات الفلترة والبحث
+          </h3>
+          {(searchQuery || filterStatus !== 'all' || filterTeacher !== 'all') && (
+            <button 
+              onClick={() => { setSearchQuery(''); setFilterStatus('all'); setFilterTeacher('all'); }} 
+              className="text-xs bg-red-900/20 text-red-400 hover:bg-red-600 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors"
+            >
+              ❌ مسح الفلاتر
+            </button>
+          )}
+        </div>
+        <div className="flex flex-col lg:flex-row items-center gap-3">
+          <div className="flex-1 w-full flex items-center gap-3 bg-[#0d1015] border border-[#232936] px-4 py-2.5 rounded-lg focus-within:border-[#C5A059] transition-colors">
+            <span className="text-lg">🔍</span>
+            <input 
+              type="text" 
+              value={searchQuery} 
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ابحث باسم الطالب أو الأسرة..." 
+              className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
+            />
+          </div>
+          <div className="flex flex-col sm:flex-row gap-3 w-full lg:w-auto">
+            <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} disabled={showTrash} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1 sm:w-36 disabled:opacity-50">
+              <option value="all">كل الحالات</option>
+              <option value="active">🟢 نشط</option>
+              <option value="paused">🟠 متوقف</option>
+              <option value="stopped">🔴 منسحب</option>
+            </select>
+            <select value={filterTeacher} onChange={(e) => setFilterTeacher(e.target.value)} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1 sm:w-48">
+              <option value="all">👨‍🏫 كل المعلمين</option>
+              {teachers.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+            </select>
+          </div>
+        </div>
       </div>
 
       {/* جدول الطلاب */}
@@ -429,7 +523,7 @@ export default function Students() {
                   <input 
                     type="checkbox" 
                     onChange={handleSelectAll} 
-                    checked={selectedStudents.length === filteredStudents.length && filteredStudents.length > 0}
+                    checked={selectedStudents.length === paginatedStudents.length && paginatedStudents.length > 0}
                     className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer"
                   />
                 </th>
@@ -441,7 +535,7 @@ export default function Students() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#232936]">
-              {filteredStudents.map((student) => (
+              {paginatedStudents.map((student) => (
                 <tr key={student.id} className={`hover:bg-[#1b212b]/50 ${student.status === 'stopped' ? 'opacity-60 grayscale' : ''} ${selectedStudents.includes(student.id) ? 'bg-[#C5A059]/10' : ''}`}>
                   <td className="p-4 text-center">
                     <input 
@@ -494,7 +588,11 @@ export default function Students() {
                           <button onClick={() => handleToggleDelete(student.id, false)} title="نقل لسلة المحذوفات" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">🗑️</button>
                         </>
                       ) : (
-                        <button onClick={() => handleToggleDelete(student.id, true)} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️ استرجاع الطالب</button>
+                        <>
+                          <button onClick={() => handleToggleDelete(student.id, true)} title="استرجاع الطالب" className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️ استرجاع</button>
+                          {/* 👈 زر الحذف النهائي الفردي يظهر هنا في السلة */}
+                          <button onClick={() => handleHardDeleteSingle(student.id)} title="حذف نهائي (لا يمكن الاسترجاع)" className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌ حذف نهائي</button>
+                        </>
                       )}
                     </div>
                   </td>
@@ -502,12 +600,35 @@ export default function Students() {
               ))}
             </tbody>
           </table>
-          {filteredStudents.length === 0 && (
+          {paginatedStudents.length === 0 && (
             <div className="p-8 text-center text-gray-500 font-bold text-sm">
-              {searchQuery ? 'لا توجد نتائج مطابقة للبحث.' : (showTrash ? 'سلة المحذوفات فارغة.' : 'لا يوجد طلاب مسجلون.')}
+              لا توجد بيانات مطابقة للبحث أو الفلتر المختار.
             </div>
           )}
         </div>
+        
+        {/* 👈 أزرار التحكم في الدفعات (Pagination) */}
+        {totalPages > 1 && (
+          <div className="p-4 border-t border-[#232936] flex justify-between items-center bg-[#0d1015]">
+            <button 
+              onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+              disabled={currentPage === 1}
+              className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
+            >
+              السابق
+            </button>
+            <span className="text-sm font-bold text-[#9BA5B5]">
+              صفحة {currentPage} من {totalPages}
+            </span>
+            <button 
+              onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
+              disabled={currentPage === totalPages}
+              className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
+            >
+              التالي
+            </button>
+          </div>
+        )}
       </div>
 
       {/* نافذة التعديل المنبثقة (Edit Modal) */}
