@@ -16,7 +16,11 @@ export default function Trials() {
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
   const [currentUserId, setCurrentUserId] = useState<string>(''); 
   const [showTrash, setShowTrash] = useState(false);
-  const [searchQuery, setSearchQuery] = useState(''); // 👈 حالة بحث الترايلات
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // 👈 حالات العمليات الجماعية (Bulk Actions)
+  const [selectedTrials, setSelectedTrials] = useState<string[]>([]);
+  const [bulkLoading, setBulkLoading] = useState(false);
 
   // حالات الفورم والذاكرة
   const [rawMessage, setRawMessage] = useState('');
@@ -33,7 +37,7 @@ export default function Trials() {
   const [generatedMessages, setGeneratedMessages] = useState<any>(null);
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
 
-  // 👈 حالات Combobox للبحث عن معلم في الفورم الرئيسي
+  // حالات Combobox للبحث عن معلم في الفورم الرئيسي
   const [teacherSearch, setTeacherSearch] = useState('');
   const [isTeacherDropdownOpen, setIsTeacherDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -55,7 +59,7 @@ export default function Trials() {
   const [editTrialDate, setEditTrialDate] = useState('');
   const [editLoading, setEditLoading] = useState(false);
   
-  // 👈 حالات Combobox للبحث عن معلم في فورم التعديل
+  // حالات Combobox للبحث عن معلم في فورم التعديل
   const [editTeacherSearch, setEditTeacherSearch] = useState('');
   const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
   const editDropdownRef = useRef<HTMLDivElement>(null);
@@ -83,6 +87,11 @@ export default function Trials() {
     fetchInitialData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
+
+  // 👈 مسح التحديد الجماعي عند البحث أو تغيير سلة المحذوفات
+  useEffect(() => {
+    setSelectedTrials([]);
+  }, [showTrash, searchQuery]);
 
   useEffect(() => {
     const draft = localStorage.getItem('wahy_trial_draft');
@@ -143,7 +152,6 @@ export default function Trials() {
       const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
       if (profile) setCurrentUser(profile.full_name || 'موظف');
     }
-    // جلب المعلمين مع حقل gender الجديد
     const { data: tData } = await supabase.from('teachers').select('id, full_name, gender, zoom_link, whatsapp_group_link').eq('is_active', true).eq('is_deleted', false);
     if (tData) setTeachers(tData);
 
@@ -156,29 +164,82 @@ export default function Trials() {
   const fetchTrials = async () => {
     const { data } = await supabase
       .from('trials')
-      .select('*, teachers(full_name, gender, zoom_link, whatsapp_group_link)') // 👈 جلب جنس المعلم المرتبط
+      .select('*, teachers(full_name, gender, zoom_link, whatsapp_group_link)')
       .eq('is_deleted', showTrash)
       .order('created_at', { ascending: false });
     if (data) setTrials(data);
   };
 
-  // 👈 فلترة الترايلات للبحث الفوري
   const filteredTrials = useMemo(() => {
     if (!searchQuery) return trials;
     return trials.filter(t => t.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
   }, [trials, searchQuery]);
 
-  // فلترة المعلمين لـ Combobox الرئيسي
   const filteredTeachersCombobox = useMemo(() => {
     if (!teacherSearch) return teachers;
     return teachers.filter(t => t.full_name.toLowerCase().includes(teacherSearch.toLowerCase()));
   }, [teachers, teacherSearch]);
 
-  // فلترة المعلمين لـ Combobox التعديل
   const filteredEditTeachersCombobox = useMemo(() => {
     if (!editTeacherSearch) return teachers;
     return teachers.filter(t => t.full_name.toLowerCase().includes(editTeacherSearch.toLowerCase()));
   }, [teachers, editTeacherSearch]);
+
+  // ==========================================
+  // 👈 دوال العمليات الجماعية للترايلات
+  // ==========================================
+  const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.checked) {
+      setSelectedTrials(filteredTrials.map(t => t.id));
+    } else {
+      setSelectedTrials([]);
+    }
+  };
+
+  const handleSelectTrial = (trialId: string) => {
+    setSelectedTrials(prev => 
+      prev.includes(trialId) ? prev.filter(id => id !== trialId) : [...prev, trialId]
+    );
+  };
+
+  const handleBulkStatusUpdate = async (newStatus: string) => {
+    if (selectedTrials.length === 0) return;
+    const statusNames: any = { 'pending': 'في الانتظار', 'failed': 'فشل' };
+    
+    if (!confirm(`هل أنت متأكد من تغيير حالة ${selectedTrials.length} ترايل إلى "${statusNames[newStatus]}"؟`)) return;
+    
+    setBulkLoading(true);
+    const { error } = await supabase.from('trials').update({ status: newStatus }).in('id', selectedTrials);
+
+    if (!error) {
+      showToast(`تم تحديث حالة ${selectedTrials.length} ترايل بنجاح!`, 'success');
+      setSelectedTrials([]);
+      fetchTrials();
+    } else {
+      showToast('حدث خطأ أثناء التحديث الجماعي.', 'error');
+    }
+    setBulkLoading(false);
+  };
+
+  const handleBulkDeleteToggle = async () => {
+    if (selectedTrials.length === 0) return;
+    const actionText = showTrash ? 'استرجاع' : 'نقل للسلة';
+    
+    if (!confirm(`هل أنت متأكد من ${actionText} ${selectedTrials.length} ترايل؟`)) return;
+
+    setBulkLoading(true);
+    const { error } = await supabase.from('trials').update({ is_deleted: !showTrash }).in('id', selectedTrials);
+
+    if (!error) {
+      showToast(`تم ${actionText} ${selectedTrials.length} ترايل بنجاح!`, 'success');
+      setSelectedTrials([]);
+      fetchTrials();
+    } else {
+      showToast(`حدث خطأ أثناء الإجراء الجماعي.`, 'error');
+    }
+    setBulkLoading(false);
+  };
+  // ==========================================
 
   const parseSafeString = (val: any) => {
     if (!val) return '';
@@ -192,7 +253,6 @@ export default function Trials() {
     if (!rawMessage) return showToast("يرجى لصق رسالة الترايل أولاً!", "error");
     setLoading(true);
     try {
-      // 👈 توجيه ذكي للمحلل للتعرف على توقيتات أمريكا (EST, CST, PST, MST)
       const enhancedPrompt = `استخرج البيانات من الرسالة. ملاحظة: توقيت الطالب عادة يكون (EST, CST, PST, MST).\nالرسالة: ${rawMessage}`;
       
       const response = await fetch("/api/parse", {
@@ -254,7 +314,6 @@ export default function Trials() {
       };
 
       const zoomLink = selectedTeacher?.zoom_link || '[يرجى إضافة رابط زووم للمعلم]';
-      // 👈 استخدام Mr. / Ms. بناءً على جنس المعلم في رسالة العائلة فقط
       const titleEn = selectedTeacher?.gender === 'female' ? 'Ms.' : 'Mr.';
 
       const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${studentInfo}\nالمادة: ${subjects}\nيوم الحصة: ${trialDay}\nالموعد بتوقيت الطالب: ${studentTime}\nالموعد بتوقيتنا: ${localTime}\nبالتوفيق!`;
@@ -291,7 +350,6 @@ export default function Trials() {
     setEditFamilyGroupLink(trial.family_group_link || '');
     setEditTrialDate(trial.trial_date || '');
     
-    // ضبط بحث المعلم في التعديل
     if (trial.teacher_id) {
       const selected = teachers.find(t => t.id === trial.teacher_id);
       if (selected) setEditTeacherSearch(selected.full_name);
@@ -368,7 +426,6 @@ export default function Trials() {
       subscription_date: subscriptionDate
     }).eq('id', subscribingTrial.id);
     
-    // استخدام لقب المعلم العربي في رسالة الحسابات
     const titleAr = subscribingTrial.teachers?.gender === 'female' ? 'أستاذة' : 'أستاذ';
     const msg = `🍀 اسم الأسرة:  ${subscribingTrial.student_name}\n🍀 المعلم: ${titleAr} ${subscribingTrial.teachers?.full_name}\n🍀 عدد الحصص: ${sessionsCount} (شهري)\n🍀 مدة كل حصة: ${sessionDuration} دقيقة\n🍀 سعر الساعه: ${hourlyRate}\n🍀 تاريخ الاشتراك: ${new Date(subscriptionDate).toLocaleDateString('en-GB')}`;
     
@@ -395,7 +452,7 @@ export default function Trials() {
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-6 pb-20 scroll-smooth">
+    <div className="p-4 md:p-6 space-y-6 pb-24 scroll-smooth">
       <style dangerouslySetInnerHTML={{__html: `
         input[type="date"] { color-scheme: dark; }
         input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 0.8; transition: 0.2s; }
@@ -407,6 +464,28 @@ export default function Trials() {
       {toast.msg && (
         <div className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-full shadow-2xl font-bold text-sm toast-enter flex items-center gap-2 ${toast.type === 'success' ? 'bg-emerald-500 text-white border border-emerald-400' : 'bg-red-500 text-white border border-red-400'}`}>
           <span>{toast.type === 'success' ? '✅' : '⚠️'}</span> {toast.msg}
+        </div>
+      )}
+
+      {/* 👈 الشريط العائم للعمليات الجماعية للترايلات */}
+      {selectedTrials.length > 0 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-[#161a22] border border-[#C5A059] shadow-[0_10px_40px_rgba(0,0,0,0.6)] rounded-2xl px-4 py-3 flex items-center justify-between sm:justify-center gap-3 sm:gap-6 w-[95%] sm:w-auto overflow-x-auto whitespace-nowrap">
+          <span className="bg-[#C5A059] text-[#12151c] font-bold px-3 py-1.5 rounded-lg text-sm">
+            {selectedTrials.length} محدد
+          </span>
+          
+          {!showTrash ? (
+            <div className="flex gap-2">
+              <button disabled={bulkLoading} onClick={() => handleBulkStatusUpdate('pending')} className="bg-blue-900/40 text-blue-400 hover:bg-blue-600 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors border border-blue-900/50">في الانتظار ⏳</button>
+              <button disabled={bulkLoading} onClick={() => handleBulkStatusUpdate('failed')} className="bg-red-900/40 text-red-400 hover:bg-red-600 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors border border-red-900/50">فشل ❌</button>
+              <div className="w-px bg-[#232936] mx-1"></div>
+              <button disabled={bulkLoading} onClick={handleBulkDeleteToggle} className="bg-red-900/20 text-red-400 hover:bg-red-700 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">نقل للسلة 🗑️</button>
+            </div>
+          ) : (
+            <button disabled={bulkLoading} onClick={handleBulkDeleteToggle} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-4 py-1.5 rounded-lg text-xs font-bold transition-colors">
+              استرجاع للكل ♻️
+            </button>
+          )}
         </div>
       )}
 
@@ -465,7 +544,6 @@ export default function Trials() {
                 <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
               </div>
               
-              {/* 👈 البحث الذكي عن المعلم (Combobox) */}
               <div className="col-span-1 relative" ref={dropdownRef}>
                 <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم</label>
                 <input
@@ -562,7 +640,7 @@ export default function Trials() {
         </div>
       )}
 
-      {/* 👈 شريط البحث عن الترايلات */}
+      {/* شريط البحث عن الترايلات */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 shadow-lg flex items-center gap-3">
         <span className="text-xl">🔍</span>
         <input 
@@ -582,9 +660,18 @@ export default function Trials() {
           </h3>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-right min-w-[700px] text-xs sm:text-sm">
+          <table className="w-full text-right min-w-[750px] text-xs sm:text-sm">
             <thead className="bg-[#0d1015] text-[#6B7A90]">
               <tr>
+                {/* 👈 عمود تحديد الكل */}
+                <th className="p-4 w-12 text-center">
+                  <input 
+                    type="checkbox" 
+                    onChange={handleSelectAll} 
+                    checked={selectedTrials.length === filteredTrials.length && filteredTrials.length > 0}
+                    className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer"
+                  />
+                </th>
                 <th className="p-4">الأسرة / الطالب</th>
                 <th className="p-4">المعلم</th>
                 <th className="p-4">التاريخ</th>
@@ -593,17 +680,24 @@ export default function Trials() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#232936]">
-              {/* 👈 استخدام المصفوفة المفلترة */}
               {filteredTrials.map((trial) => {
                 const overdue = trial.status === 'pending' && isOverdue(trial.trial_date) && !showTrash;
                 return (
-                  <tr key={trial.id} className="hover:bg-[#1b212b]/50">
-                    <td className="p-4">
+                  <tr key={trial.id} className={`hover:bg-[#1b212b]/50 ${selectedTrials.includes(trial.id) ? 'bg-[#C5A059]/10' : ''}`}>
+                    {/* 👈 تحديد الترايل المفرد */}
+                    <td className="p-4 text-center">
+                      <input 
+                        type="checkbox" 
+                        checked={selectedTrials.includes(trial.id)}
+                        onChange={() => handleSelectTrial(trial.id)}
+                        className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer"
+                      />
+                    </td>
+                    <td className="p-4 cursor-pointer" onClick={() => handleSelectTrial(trial.id)}>
                       <div className="font-bold text-white whitespace-nowrap">{trial.student_name}</div>
                       <div className="text-[10px] sm:text-xs text-gray-500 mt-1 whitespace-nowrap">بواسطة: {trial.created_by_user || 'غير معروف'}</div>
                     </td>
-                    <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap flex items-center gap-1">
-                      {/* 👈 وسام المعلم في الجدول */}
+                    <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap flex items-center gap-1 h-full pt-6">
                       <span className={`text-[9px] px-1.5 py-0.5 rounded ${trial.teachers?.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
                         {trial.teachers?.gender === 'female' ? 'أستاذة' : 'أستاذ'}
                       </span>
@@ -687,7 +781,6 @@ export default function Trials() {
                 </div>
               </div>
               
-              {/* 👈 البحث الذكي عن المعلم في التعديل */}
               <div className="relative" ref={editDropdownRef}>
                 <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تغيير المعلم</label>
                 <input
