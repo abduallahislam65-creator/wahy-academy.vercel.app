@@ -15,13 +15,20 @@ export default function Trials() {
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
   const [currentUserId, setCurrentUserId] = useState<string>(''); 
   const [showTrash, setShowTrash] = useState(false);
+  
+  // 👈 حالات الفلاتر والبحث المتقدم
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterStatus, setFilterStatus] = useState('all');
+  const [filterTeacher, setFilterTeacher] = useState('all');
+  const [filterDate, setFilterDate] = useState('');
 
-  // 👈 حالات العمليات الجماعية (Bulk Actions)
+  // 👈 حالات نظام الدفعات (Pagination)
+  const [currentPage, setCurrentPage] = useState(1);
+  const ITEMS_PER_PAGE = 25;
+
   const [selectedTrials, setSelectedTrials] = useState<string[]>([]);
   const [bulkLoading, setBulkLoading] = useState(false);
 
-  // حالات الفورم والذاكرة
   const [rawMessage, setRawMessage] = useState('');
   const [studentInfo, setStudentInfo] = useState(''); 
   const [subjects, setSubjects] = useState(''); 
@@ -36,16 +43,13 @@ export default function Trials() {
   const [generatedMessages, setGeneratedMessages] = useState<any>(null);
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
 
-  // 👈 حالات رابط الحسابات الخاص بالمشرف
   const [accountingLink, setAccountingLink] = useState('');
   const [showAccountingInput, setShowAccountingInput] = useState(false);
 
-  // حالات Combobox للبحث عن معلم في الفورم الرئيسي
   const [teacherSearch, setTeacherSearch] = useState('');
   const [isTeacherDropdownOpen, setIsTeacherDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // حالات الاشتراك
   const [subscribingTrial, setSubscribingTrial] = useState<any>(null);
   const [sessionsCount, setSessionsCount] = useState('');
   const [sessionDuration, setSessionDuration] = useState('30');
@@ -53,7 +57,6 @@ export default function Trials() {
   const [subscriptionDate, setSubscriptionDate] = useState(new Date().toISOString().split('T')[0]);
   const [accountMessage, setAccountMessage] = useState('');
 
-  // حالات التعديل (Modal)
   const [editingTrial, setEditingTrial] = useState<any | null>(null);
   const [editStudentInfo, setEditStudentInfo] = useState('');
   const [editSubjects, setEditSubjects] = useState('');
@@ -62,7 +65,6 @@ export default function Trials() {
   const [editTrialDate, setEditTrialDate] = useState('');
   const [editLoading, setEditLoading] = useState(false);
   
-  // حالات Combobox للبحث عن معلم في فورم التعديل
   const [editTeacherSearch, setEditTeacherSearch] = useState('');
   const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
   const editDropdownRef = useRef<HTMLDivElement>(null);
@@ -72,7 +74,6 @@ export default function Trials() {
     setTimeout(() => setToast({ msg: '', type: null }), 3000);
   };
 
-  // إغلاق القوائم المنسدلة عند النقر خارجها
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
@@ -91,13 +92,19 @@ export default function Trials() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
 
-  // 👈 مسح التحديد الجماعي عند البحث أو تغيير سلة المحذوفات
+  // العودة للصفحة الأولى عند تغيير الفلاتر
   useEffect(() => {
-    setSelectedTrials([]);
-  }, [showTrash, searchQuery]);
+    setCurrentPage(1);
+  }, [searchQuery, filterStatus, filterTeacher, filterDate, showTrash]);
 
   useEffect(() => {
-    const draft = localStorage.getItem('wahy_trial_draft');
+    setSelectedTrials([]);
+  }, [showTrash, searchQuery, filterStatus, filterTeacher, filterDate]);
+
+  // 👈 عزل المسودات: استرجاع المسودة برقم المشرف
+  useEffect(() => {
+    if (!currentUserId) return;
+    const draft = localStorage.getItem(`wahy_trial_draft_${currentUserId}`);
     if (draft) {
       try {
         const parsed = JSON.parse(draft);
@@ -112,12 +119,14 @@ export default function Trials() {
         setFamilyGroupLink(parsed.familyGroupLink || '');
       } catch(e) {}
     }
-  }, []);
+  }, [currentUserId]);
 
+  // 👈 عزل المسودات: حفظ المسودة برقم المشرف
   useEffect(() => {
+    if (!currentUserId) return;
     const draft = { rawMessage, studentInfo, subjects, trialDay, trialDate, studentTime, localTime, teacherId, familyGroupLink };
-    localStorage.setItem('wahy_trial_draft', JSON.stringify(draft));
-  }, [rawMessage, studentInfo, subjects, trialDay, trialDate, studentTime, localTime, teacherId, familyGroupLink]);
+    localStorage.setItem(`wahy_trial_draft_${currentUserId}`, JSON.stringify(draft));
+  }, [rawMessage, studentInfo, subjects, trialDay, trialDate, studentTime, localTime, teacherId, familyGroupLink, currentUserId]);
 
   useEffect(() => {
     if (teacherId && teachers.length > 0) {
@@ -152,7 +161,6 @@ export default function Trials() {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
       setCurrentUserId(user.id);
-      // 👈 تم إضافة جلب رابط الحسابات الخاص بالمشرف من جدول profiles
       const { data: profile } = await supabase.from('profiles').select('full_name, accounting_whatsapp_link').eq('id', user.id).single();
       if (profile) {
         setCurrentUser(profile.full_name || 'موظف');
@@ -174,7 +182,6 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
-  // 👈 دالة حفظ رابط الحسابات في ملف المشرف
   const handleSaveAccountingLink = async () => {
     if (!accountingLink) return showToast('يرجى إدخال الرابط أولاً', 'error');
     const { error } = await supabase.from('profiles').update({ accounting_whatsapp_link: accountingLink }).eq('id', currentUserId);
@@ -186,10 +193,23 @@ export default function Trials() {
     }
   };
 
+  // 👈 تطبيق الفلاتر المتقدمة
   const filteredTrials = useMemo(() => {
-    if (!searchQuery) return trials;
-    return trials.filter(t => t.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
-  }, [trials, searchQuery]);
+    let filtered = trials;
+    if (searchQuery) filtered = filtered.filter(t => t.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
+    if (filterStatus !== 'all') filtered = filtered.filter(t => t.status === filterStatus);
+    if (filterTeacher !== 'all') filtered = filtered.filter(t => t.teacher_id === filterTeacher);
+    if (filterDate) filtered = filtered.filter(t => t.trial_date === filterDate);
+    return filtered;
+  }, [trials, searchQuery, filterStatus, filterTeacher, filterDate]);
+
+  // 👈 تطبيق نظام الدفعات (Pagination)
+  const paginatedTrials = useMemo(() => {
+    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
+    return filteredTrials.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+  }, [filteredTrials, currentPage]);
+
+  const totalPages = Math.ceil(filteredTrials.length / ITEMS_PER_PAGE) || 1;
 
   const filteredTeachersCombobox = useMemo(() => {
     if (!teacherSearch) return teachers;
@@ -203,7 +223,7 @@ export default function Trials() {
 
   const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.checked) {
-      setSelectedTrials(filteredTrials.map(t => t.id));
+      setSelectedTrials(paginatedTrials.map(t => t.id));
     } else {
       setSelectedTrials([]);
     }
@@ -248,7 +268,7 @@ export default function Trials() {
       setSelectedTrials([]);
       fetchTrials();
     } else {
-      showToast(`حدث خطأ أثناء الإجراء الجماعي.`, 'error');
+      showToast('حدث خطأ أثناء الإجراء الجماعي.`, 'error');
     }
     setBulkLoading(false);
   };
@@ -334,7 +354,7 @@ export default function Trials() {
       
       setGeneratedMessages({ teacherMsg, familyMsg, teacherWhatsApp: selectedTeacher?.whatsapp_group_link, familyWhatsApp: familyGroupLink });
       
-      localStorage.removeItem('wahy_trial_draft');
+      localStorage.removeItem(`wahy_trial_draft_${currentUserId}`);
       setRawMessage(''); setStudentInfo(''); setSubjects(''); setFamilyGroupLink(''); setTeacherSearch(''); setTeacherId('');
       showToast('تم حجز الترايل بنجاح!', 'success');
       fetchTrials();
@@ -575,7 +595,7 @@ export default function Trials() {
                   className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
                   required
                 />
-                {isTeacherDropdownOpen && filteredTeachersCombobox.length > 0 && (
+                {isTeacherDropdownOpen && teachers.length > 0 && (
                   <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
                     {filteredTeachersCombobox.map((t) => (
                       <li
@@ -655,21 +675,37 @@ export default function Trials() {
         </div>
       )}
 
-      <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 shadow-lg flex items-center gap-3">
-        <span className="text-xl">🔍</span>
-        <input 
-          type="text" 
-          value={searchQuery} 
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="ابحث عن ترايل باسم الطالب..." 
-          className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
-        />
+      {/* 👈 شريط الفلاتر والبحث المتقدم */}
+      <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 shadow-lg flex flex-col md:flex-row items-center gap-3">
+        <div className="flex-1 w-full flex items-center gap-3 bg-[#0d1015] border border-[#232936] px-4 py-2 rounded-lg">
+          <span className="text-xl">🔍</span>
+          <input 
+            type="text" 
+            value={searchQuery} 
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="ابحث باسم الطالب..." 
+            className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
+          />
+        </div>
+        <div className="flex gap-3 w-full md:w-auto">
+          <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1">
+            <option value="all">كل الحالات</option>
+            <option value="pending">في الانتظار</option>
+            <option value="success">اشترك</option>
+            <option value="failed">فشل</option>
+          </select>
+          <select value={filterTeacher} onChange={(e) => setFilterTeacher(e.target.value)} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1">
+            <option value="all">كل المعلمين</option>
+            {teachers.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+          </select>
+          <input type="date" value={filterDate} onChange={(e) => setFilterDate(e.target.value)} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1" />
+        </div>
       </div>
 
       <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl shadow-lg overflow-hidden">
         <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
           <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5]">
-            {showTrash ? 'الترايلات المحذوفة' : 'سجل الترايلات الحديثة'} ({filteredTrials.length})
+            {showTrash ? 'الترايلات المحذوفة' : 'سجل الترايلات'} ({filteredTrials.length})
           </h3>
         </div>
         <div className="overflow-x-auto">
@@ -680,7 +716,7 @@ export default function Trials() {
                   <input 
                     type="checkbox" 
                     onChange={handleSelectAll} 
-                    checked={selectedTrials.length === filteredTrials.length && filteredTrials.length > 0}
+                    checked={selectedTrials.length === paginatedTrials.length && paginatedTrials.length > 0}
                     className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer"
                   />
                 </th>
@@ -692,7 +728,7 @@ export default function Trials() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#232936]">
-              {filteredTrials.map((trial) => {
+              {paginatedTrials.map((trial) => {
                 const overdue = trial.status === 'pending' && isOverdue(trial.trial_date) && !showTrash;
                 return (
                   <tr key={trial.id} className={`hover:bg-[#1b212b]/50 ${selectedTrials.includes(trial.id) ? 'bg-[#C5A059]/10' : ''}`}>
@@ -745,12 +781,35 @@ export default function Trials() {
               })}
             </tbody>
           </table>
-          {filteredTrials.length === 0 && (
+          {paginatedTrials.length === 0 && (
             <div className="p-8 text-center text-gray-500 font-bold text-sm">
-              {searchQuery ? 'لا توجد نتائج مطابقة للبحث.' : (showTrash ? 'سلة المحذوفات فارغة.' : 'لا يوجد ترايلات حالياً.')}
+              لا توجد بيانات مطابقة للبحث أو الفلتر.
             </div>
           )}
         </div>
+        
+        {/* 👈 أزرار التحكم في الدفعات (Pagination) */}
+        {totalPages > 1 && (
+          <div className="p-4 border-t border-[#232936] flex justify-between items-center bg-[#0d1015]">
+            <button 
+              onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+              disabled={currentPage === 1}
+              className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
+            >
+              السابق
+            </button>
+            <span className="text-sm font-bold text-[#9BA5B5]">
+              صفحة {currentPage} من {totalPages}
+            </span>
+            <button 
+              onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
+              disabled={currentPage === totalPages}
+              className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
+            >
+              التالي
+            </button>
+          </div>
+        )}
       </div>
 
       {editingTrial && (
@@ -797,7 +856,7 @@ export default function Trials() {
                   type="text"
                   value={editTeacherSearch}
                   onChange={(e) => {
-                    setTeacherSearch(e.target.value);
+                    setEditTeacherSearch(e.target.value);
                     setEditTeacherId('');
                     setIsEditTeacherDropdownOpen(true);
                   }}
@@ -885,7 +944,6 @@ export default function Trials() {
         </div>
       )}
 
-      {/* 👈 هنا تمت إضافة واجهة جروب الحسابات الذكية */}
       {accountMessage && !showTrash && (
         <div className="bg-[#1b212b] border border-[#C5A059]/50 rounded-xl p-4 sm:p-6 shadow-xl">
           <div className="flex justify-between items-center mb-2">
