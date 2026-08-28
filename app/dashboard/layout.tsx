@@ -11,7 +11,7 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
 );
 
-// أيقونات احترافية للمسافات والإشعارات
+// أيقونات احترافية
 const MenuIcon = () => (
   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
 );
@@ -28,10 +28,42 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [currentUser, setCurrentUser] = useState<string>('جاري التحميل...');
   const [isMaster, setIsMaster] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  
+  // 👈 حالات الإشعارات والرادار الذكي
+  const [todayTrials, setTodayTrials] = useState<any[]>([]);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
   useEffect(() => {
     checkUser();
   }, [pathname]);
+
+  // 👈 رادار يعمل في الخلفية لجلب إشعارات اليوم
+  useEffect(() => {
+    fetchTodayAlerts();
+    // تحديث الرادار كل 5 دقائق لضمان جلب أي ترايل جديد
+    const interval = setInterval(() => {
+      fetchTodayAlerts();
+    }, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const fetchTodayAlerts = async () => {
+    // الحصول على تاريخ اليوم بصيغة YYYY-MM-DD
+    const today = new Date();
+    const yyyy = today.getFullYear();
+    const mm = String(today.getMonth() + 1).padStart(2, '0');
+    const dd = String(today.getDate()).padStart(2, '0');
+    const todayStr = `${yyyy}-${mm}-${dd}`;
+
+    const { data } = await supabase
+      .from('trials')
+      .select('id, student_name, local_time, teachers(full_name)')
+      .eq('trial_date', todayStr)
+      .eq('status', 'pending')
+      .eq('is_deleted', false);
+      
+    if (data) setTodayTrials(data);
+  };
 
   const checkUser = async () => {
     const { data: { session } } = await supabase.auth.getSession();
@@ -64,8 +96,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <style dangerouslySetInnerHTML={{__html: `
         @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap');
         .font-cairo, .font-cairo * { font-family: 'Cairo', sans-serif !important; }
-        
-        /* 🎨 تخصيص شريط التمرير لإزالة أي شريط مزعج على اليسار */
         ::-webkit-scrollbar { width: 6px; height: 6px; }
         ::-webkit-scrollbar-track { background: #12151c; }
         ::-webkit-scrollbar-thumb { background: #232936; border-radius: 3px; }
@@ -75,7 +105,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <div className="min-h-screen bg-[#12151c] font-cairo text-white flex overflow-hidden" dir="rtl">
         
         {/* القائمة الجانبية (للكمبيوتر) */}
-        <aside className="w-64 bg-[#161a22] border-l border-[#232936] hidden md:flex flex-col justify-between shrink-0 h-screen">
+        <aside className="w-64 bg-[#161a22] border-l border-[#232936] hidden md:flex flex-col justify-between shrink-0 h-screen z-20">
           <div>
             <div className="p-6 border-b border-[#232936] flex items-center gap-3">
               <img src="/Logo.png" alt="Wahy" className="w-10 h-10 object-contain" />
@@ -106,8 +136,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {/* منطقة المحتوى */}
         <div className="flex-1 flex flex-col h-screen overflow-hidden relative">
           
-          <header className="bg-[#161a22] border-b border-[#232936] px-4 md:px-6 py-4 flex justify-between items-center shrink-0 z-10 shadow-sm">
-            {/* الجزء الأيمن: زر القائمة للهاتف والعنوان */}
+          <header className="bg-[#161a22] border-b border-[#232936] px-4 md:px-6 py-4 flex justify-between items-center shrink-0 z-30 shadow-sm relative">
             <div className="flex items-center gap-3">
               <button onClick={() => setIsMobileMenuOpen(true)} className="md:hidden flex items-center gap-2 text-sm font-bold bg-[#1b212b] text-gray-300 hover:text-white px-3 py-1.5 rounded-lg border border-[#232936] transition-colors shadow-sm">
                 <MenuIcon /> القائمة
@@ -115,17 +144,57 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <h1 className="text-base font-bold text-gray-200 hidden sm:block">النظام الإداري المركزي</h1>
             </div>
 
-            {/* الجزء الأيسر: الإشعارات، المستخدم، وزر الرجوع */}
             <div className="flex items-center gap-3 sm:gap-4">
-              
               <span className="text-xs text-[#C5A059] bg-[#C5A059]/10 px-3 py-1.5 rounded-full border border-[#C5A059]/20 font-semibold max-w-[120px] truncate hidden sm:block">
                 {currentUser}
               </span>
               
-              <button className="relative p-2 text-gray-400 hover:text-white transition-colors bg-[#1b212b] rounded-full border border-[#232936] shadow-sm">
-                <BellIcon />
-                <span className="absolute top-0 right-0 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-[#161a22]"></span>
-              </button>
+              {/* 🔔 جرس الإشعارات التفاعلي */}
+              <div className="relative">
+                <button 
+                  onClick={() => setIsNotificationsOpen(!isNotificationsOpen)} 
+                  className={`relative p-2 transition-colors rounded-full border shadow-sm ${isNotificationsOpen ? 'bg-[#232936] text-white border-[#C5A059]/50' : 'bg-[#1b212b] text-gray-400 hover:text-white border-[#232936]'}`}
+                >
+                  <BellIcon />
+                  {todayTrials.length > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-red-500 text-white text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-[#161a22] px-1">
+                      {todayTrials.length}
+                    </span>
+                  )}
+                </button>
+
+                {/* 👈 قائمة الإشعارات المنسدلة */}
+                {isNotificationsOpen && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={() => setIsNotificationsOpen(false)}></div>
+                    <div className="absolute top-full left-0 mt-3 w-72 bg-[#1b212b] border border-[#232936] rounded-xl shadow-[0_10px_40px_rgba(0,0,0,0.5)] z-50 overflow-hidden animate-in fade-in slide-in-from-top-4">
+                      <div className="p-3 border-b border-[#232936] bg-[#161a22] flex justify-between items-center">
+                        <h3 className="font-bold text-sm text-gray-200">مهام اليوم ⚡</h3>
+                        <span className="text-xs bg-[#232936] px-2 py-1 rounded text-gray-400">{todayTrials.length} ترايل</span>
+                      </div>
+                      <div className="max-h-80 overflow-y-auto">
+                        {todayTrials.length > 0 ? (
+                          todayTrials.map((trial) => (
+                            <Link key={trial.id} href="/dashboard/trials" onClick={() => setIsNotificationsOpen(false)} className="block p-3 border-b border-[#232936] hover:bg-[#232936]/50 transition-colors">
+                              <div className="flex items-center gap-2 mb-1">
+                                <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse"></span>
+                                <span className="text-sm font-bold text-white truncate">{trial.student_name}</span>
+                              </div>
+                              <div className="text-xs text-gray-400 mr-4">
+                                المعلم: <span className="text-[#C5A059]">{trial.teachers?.full_name || 'غير محدد'}</span>
+                              </div>
+                            </Link>
+                          ))
+                        ) : (
+                          <div className="p-6 text-center text-sm text-gray-500 font-bold">
+                            لا توجد ترايلات معلقة اليوم 🎉
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
 
               <button onClick={() => router.back()} className="bg-[#1b212b] hover:bg-[#232936] text-[#9BA5B5] hover:text-white px-3 py-1.5 rounded-lg border border-[#232936] transition-colors flex items-center gap-2 text-sm font-bold shadow-sm">
                 <span className="hidden sm:inline">رجوع</span> <span>🔙</span>
@@ -133,15 +202,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
           </header>
 
-          {/* غطاء الشاشة الداكن (Overlay) */}
           {isMobileMenuOpen && (
-            <div 
-              className="md:hidden fixed inset-0 bg-black/60 z-40 backdrop-blur-sm transition-opacity"
-              onClick={() => setIsMobileMenuOpen(false)}
-            ></div>
+            <div className="md:hidden fixed inset-0 bg-black/60 z-40 backdrop-blur-sm transition-opacity" onClick={() => setIsMobileMenuOpen(false)}></div>
           )}
 
-          {/* القائمة الجانبية الانسيابية للهاتف */}
           <div className={`md:hidden fixed top-0 right-0 h-full w-[260px] bg-[#161a22] z-50 shadow-2xl border-l border-[#232936] transform transition-transform duration-300 ease-in-out ${isMobileMenuOpen ? 'translate-x-0' : 'translate-x-full'} flex flex-col`}>
             <div className="p-5 border-b border-[#232936] flex justify-between items-center bg-[#0d1015]">
               <div className="flex items-center gap-2">
