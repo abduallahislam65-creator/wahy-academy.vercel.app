@@ -3,30 +3,39 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
+import { z } from 'zod'; 
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || '',
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
 );
 
+// 🛡️ درع الحماية للمعلمين (تم إصلاح الـ Regex)
+const teacherSchema = z.object({
+  fullName: z.string()
+    .min(3, { message: 'اسم المعلم يجب أن يكون 3 حروف على الأقل' })
+    .max(50, { message: 'الاسم طويل جداً' })
+    .regex(/^[\u0600-\u06FFa-zA-Z\s]+$/, { message: 'الاسم يجب أن يحتوي على حروف فقط' }),
+  gender: z.enum(['male', 'female']),
+  subjects: z.string().max(100, { message: 'المواد تتجاوز الحد المسموح' }).optional(),
+  zoomLink: z.union([z.literal(''), z.string().url({ message: 'يجب إدخال رابط Zoom صحيح' })]).optional(),
+  whatsappLink: z.union([z.literal(''), z.string().url({ message: 'يجب إدخال رابط WhatsApp صحيح' })]).optional(),
+});
+
 export default function Teachers() {
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [showTrash, setShowTrash] = useState(false);
   
-  // حالات الفلاتر والبحث المتقدم
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
 
-  // حالات نظام الدفعات (Pagination)
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 25;
 
-  // حالات العمليات الجماعية
   const [selectedTeachers, setSelectedTeachers] = useState<string[]>([]);
   const [bulkLoading, setBulkLoading] = useState(false);
 
-  // حالات الفورم (إضافة معلم)
   const [fullName, setFullName] = useState('');
   const [gender, setGender] = useState('male');
   const [subjects, setSubjects] = useState(''); 
@@ -34,7 +43,6 @@ export default function Teachers() {
   const [whatsappLink, setWhatsappLink] = useState('');
   const [loading, setLoading] = useState(false);
   
-  // حالات التعديل (Modal)
   const [editingTeacher, setEditingTeacher] = useState<any | null>(null);
   const [editFullName, setEditFullName] = useState('');
   const [editGender, setEditGender] = useState('male');
@@ -55,7 +63,6 @@ export default function Teachers() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
 
-  // العودة للصفحة الأولى وتفريغ التحديد عند تغيير الفلاتر
   useEffect(() => {
     setCurrentPage(1);
     setSelectedTeachers([]);
@@ -78,7 +85,6 @@ export default function Teachers() {
     if (data) setTeachers(data);
   };
 
-  // تطبيق الفلاتر المتقدمة
   const filteredTeachers = useMemo(() => {
     let filtered = teachers;
     if (searchQuery) filtered = filtered.filter(t => t.full_name?.toLowerCase().includes(searchQuery.toLowerCase()));
@@ -89,7 +95,6 @@ export default function Teachers() {
     return filtered;
   }, [teachers, searchQuery, filterStatus]);
 
-  // تطبيق نظام الدفعات (Pagination)
   const paginatedTeachers = useMemo(() => {
     const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
     return filteredTeachers.slice(startIndex, startIndex + ITEMS_PER_PAGE);
@@ -97,7 +102,6 @@ export default function Teachers() {
 
   const totalPages = Math.ceil(filteredTeachers.length / ITEMS_PER_PAGE) || 1;
 
-  // دوال العمليات الجماعية
   const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.checked) {
       setSelectedTeachers(paginatedTeachers.map(t => t.id));
@@ -152,28 +156,42 @@ export default function Teachers() {
 
   const handleAddTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName) return showToast('يرجى إدخال اسم المعلم', 'error');
     setLoading(true);
 
-    const subjectsArray = subjects.split(',').map(s => s.trim()).filter(s => s !== '');
+    const validation = teacherSchema.safeParse({
+      fullName,
+      gender,
+      subjects,
+      zoomLink: zoomLink.trim(),
+      whatsappLink: whatsappLink.trim()
+    });
+
+    if (!validation.success) {
+      showToast(validation.error.issues[0].message, 'error');
+      setLoading(false);
+      return;
+    }
+
+    const validatedData = validation.data;
+    const subjectsArray = validatedData.subjects ? validatedData.subjects.split(',').map(s => s.trim()).filter(s => s !== '') : [];
 
     const { error } = await supabase.from('teachers').insert([{
       supervisor_id: currentUserId,
-      full_name: fullName,
-      gender: gender,
+      full_name: validatedData.fullName,
+      gender: validatedData.gender,
       subjects: subjectsArray,
-      zoom_link: zoomLink,
-      whatsapp_group_link: whatsappLink,
+      zoom_link: validatedData.zoomLink || '',
+      whatsapp_group_link: validatedData.whatsappLink || '',
       is_active: true,
       is_deleted: false
     }]);
 
-    if (!error) {
+    if (error) {
+      showToast('حدث خطأ أثناء الإضافة', 'error');
+    } else {
       showToast('تمت إضافة المعلم بنجاح!', 'success');
       setFullName(''); setGender('male'); setSubjects(''); setZoomLink(''); setWhatsappLink('');
       fetchTeachers();
-    } else {
-      showToast('حدث خطأ أثناء الإضافة', 'error');
     }
     setLoading(false);
   };
@@ -189,28 +207,43 @@ export default function Teachers() {
 
   const handleUpdateTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editFullName || !editingTeacher) return;
+    if (!editingTeacher) return;
     setEditLoading(true);
 
-    const subjectsArray = editSubjects.split(',').map(s => s.trim()).filter(s => s !== '');
+    const validation = teacherSchema.safeParse({
+      fullName: editFullName,
+      gender: editGender,
+      subjects: editSubjects,
+      zoomLink: editZoomLink.trim(),
+      whatsappLink: editWhatsappLink.trim()
+    });
+
+    if (!validation.success) {
+      showToast(validation.error.issues[0].message, 'error');
+      setEditLoading(false);
+      return;
+    }
+
+    const validatedData = validation.data;
+    const subjectsArray = validatedData.subjects ? validatedData.subjects.split(',').map(s => s.trim()).filter(s => s !== '') : [];
 
     const { error } = await supabase
       .from('teachers')
       .update({
-        full_name: editFullName,
-        gender: editGender,
+        full_name: validatedData.fullName,
+        gender: validatedData.gender,
         subjects: subjectsArray,
-        zoom_link: editZoomLink,
-        whatsapp_group_link: editWhatsappLink
+        zoom_link: validatedData.zoomLink || '',
+        whatsapp_group_link: validatedData.whatsappLink || ''
       })
       .eq('id', editingTeacher.id);
 
-    if (!error) {
+    if (error) {
+      showToast('حدث خطأ أثناء التحديث', 'error');
+    } else {
       showToast('تم تحديث بيانات المعلم بنجاح!', 'success');
       setEditingTeacher(null);
       fetchTeachers();
-    } else {
-      showToast('حدث خطأ أثناء تحديث البيانات', 'error');
     }
     setEditLoading(false);
   };
@@ -242,7 +275,6 @@ export default function Teachers() {
     }
   };
 
-  // دوال التنظيف العميق
   const handleHardDeleteSingle = async (teacherId: string) => {
     if (!confirm('⚠️ تحذير: سيتم مسح هذا المعلم نهائياً من قاعدة البيانات. هل أنت متأكد؟')) return;
     
@@ -290,7 +322,6 @@ export default function Teachers() {
         </div>
       )}
 
-      {/* الشريط العائم للعمليات الجماعية */}
       {selectedTeachers.length > 0 && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-[#161a22] border border-[#C5A059] shadow-[0_10px_40px_rgba(0,0,0,0.6)] rounded-2xl px-4 py-3 flex items-center justify-between sm:justify-center gap-3 sm:gap-6 w-[95%] sm:w-auto overflow-x-auto whitespace-nowrap">
           <span className="bg-[#C5A059] text-[#12151c] font-bold px-3 py-1.5 rounded-lg text-sm">
@@ -312,7 +343,6 @@ export default function Teachers() {
         </div>
       )}
 
-      {/* شريط العنوان وزر سلة المحذوفات */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-200">
@@ -345,7 +375,6 @@ export default function Teachers() {
         </div>
       </div>
       
-      {/* فورم إضافة معلم */}
       {!showTrash && (
         <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg">
           <h2 className="text-base sm:text-lg font-bold text-white mb-4 flex items-center gap-2">
@@ -369,11 +398,11 @@ export default function Teachers() {
             </div>
             <div>
               <label className="block text-blue-400 text-xs sm:text-sm font-bold mb-2">الرابط الدائم (Zoom)</label>
-              <input type="url" value={zoomLink} onChange={(e) => setZoomLink(e.target.value)} placeholder="https://zoom.us/j/..." className="w-full bg-[#0d1015] border border-blue-900/50 text-white px-4 py-3 rounded-lg text-sm focus:outline-none focus:border-blue-500" dir="ltr" />
+              <input type="text" value={zoomLink} onChange={(e) => setZoomLink(e.target.value)} placeholder="https://zoom.us/j/..." className="w-full bg-[#0d1015] border border-blue-900/50 text-white px-4 py-3 rounded-lg text-sm focus:outline-none focus:border-blue-500" dir="ltr" />
             </div>
             <div>
               <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">جروب المعلم (WhatsApp)</label>
-              <input type="url" value={whatsappLink} onChange={(e) => setWhatsappLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-3 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
+              <input type="text" value={whatsappLink} onChange={(e) => setWhatsappLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-3 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
             </div>
             <div className="col-span-1 md:col-span-2 mt-2">
               <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-[#C5A059] to-[#D4AF37] hover:from-[#D4AF37] hover:to-[#C5A059] text-[#12151c] font-bold px-4 py-3.5 rounded-lg flex items-center justify-center gap-2 text-sm sm:text-base">
@@ -384,7 +413,6 @@ export default function Teachers() {
         </div>
       )}
 
-      {/* شريط الفلاتر والبحث المتقدم */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg space-y-4">
         <div className="flex justify-between items-center border-b border-[#232936] pb-3">
           <h3 className="text-sm font-bold text-[#9BA5B5] flex items-center gap-2">
@@ -418,7 +446,6 @@ export default function Teachers() {
         </div>
       </div>
 
-      {/* جدول المعلمين */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg overflow-hidden">
         <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
           <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5]">
@@ -518,7 +545,6 @@ export default function Teachers() {
           )}
         </div>
         
-        {/* أزرار التحكم في الدفعات (Pagination) */}
         {totalPages > 1 && (
           <div className="p-4 border-t border-[#232936] flex justify-between items-center bg-[#0d1015]">
             <button 
@@ -542,7 +568,6 @@ export default function Teachers() {
         )}
       </div>
 
-      {/* نافذة التعديل المنبثقة */}
       {editingTeacher && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto">
@@ -585,7 +610,7 @@ export default function Teachers() {
               <div>
                 <label className="block text-blue-400 text-xs sm:text-sm font-bold mb-2">رابط Zoom</label>
                 <input 
-                  type="url" 
+                  type="text" 
                   value={editZoomLink} 
                   onChange={(e) => setEditZoomLink(e.target.value)} 
                   className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-blue-500" 
@@ -595,7 +620,7 @@ export default function Teachers() {
               <div>
                 <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">جروب WhatsApp</label>
                 <input 
-                  type="url" 
+                  type="text" 
                   value={editWhatsappLink} 
                   onChange={(e) => setEditWhatsappLink(e.target.value)} 
                   className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" 
