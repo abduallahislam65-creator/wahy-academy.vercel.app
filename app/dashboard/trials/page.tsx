@@ -3,11 +3,25 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
+import { z } from 'zod'; 
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || '',
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
 );
+
+// 🛡️ درع الحماية للترايلات
+const trialSchema = z.object({
+  studentInfo: z.string()
+    .min(3, { message: 'اسم الطالب يجب أن يكون 3 حروف على الأقل' })
+    .max(100, { message: 'الاسم طويل جداً' }),
+  subjects: z.string().max(100, { message: 'المواد تتجاوز الحد المسموح' }).optional(),
+  teacherId: z.string().min(1, { message: 'يجب اختيار المعلم' }),
+  familyGroupLink: z.union([z.literal(''), z.string().url({ message: 'يجب إدخال رابط WhatsApp صحيح' })]).optional(),
+  trialDate: z.string().optional(),
+  localTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, { message: 'صيغة وقتنا غير صحيحة، يرجى اختياره من القائمة' }).or(z.literal('')),
+  studentTime: z.string().max(50, { message: 'توقيت الطالب طويل جداً' }).optional(),
+});
 
 export default function Trials() {
   const [trials, setTrials] = useState<any[]>([]);
@@ -61,7 +75,7 @@ export default function Trials() {
   const [editTeacherId, setEditTeacherId] = useState('');
   const [editFamilyGroupLink, setEditFamilyGroupLink] = useState('');
   const [editTrialDate, setEditTrialDate] = useState('');
-  const [editLocalTime, setEditLocalTime] = useState(''); // 👈 حالة تعديل التوقيت
+  const [editLocalTime, setEditLocalTime] = useState(''); 
   const [editLoading, setEditLoading] = useState(false);
   
   const [editTeacherSearch, setEditTeacherSearch] = useState('');
@@ -267,7 +281,6 @@ export default function Trials() {
     setBulkLoading(false);
   };
 
-  // 👈 دالة إفراغ سلة الترايلات
   const handleEmptyTrash = async () => {
     if (!confirm('🚨 تحذير: سيتم مسح الترايلات المحذوفة نهائياً من قاعدة البيانات. الاستمرار؟')) return;
     if (!confirm('تأكيد أخير: هل أنت متأكد من تنظيف السلة؟ 🧨')) return;
@@ -285,7 +298,6 @@ export default function Trials() {
     setBulkLoading(false);
   };
 
-  // 👈 دالة الحذف النهائي الفردي للترايل
   const handleHardDeleteSingle = async (trialId: string) => {
     if (!confirm('⚠️ تحذير: سيتم مسح هذا الترايل نهائياً. هل أنت متأكد؟')) return;
     const { error } = await supabase.from('trials').delete().eq('id', trialId);
@@ -305,14 +317,13 @@ export default function Trials() {
     return String(val);
   };
 
-  // 👈 دالة تحويل 24 ساعة إلى AM/PM للرسائل
   const formatToAMPM = (time24: string) => {
     if (!time24) return '';
     const [hourString, minute] = time24.split(':');
     let hour = parseInt(hourString, 10);
     const ampm = hour >= 12 ? 'PM' : 'AM';
     hour = hour % 12;
-    hour = hour ? hour : 12; // الساعة 0 تصبح 12
+    hour = hour ? hour : 12; 
     return `${hour}:${minute} ${ampm}`;
   };
 
@@ -320,7 +331,6 @@ export default function Trials() {
     if (!rawMessage) return showToast("يرجى لصق رسالة الترايل أولاً!", "error");
     setLoading(true);
     try {
-      // 👈 توجيه صارم للذكاء الاصطناعي لإخراج وقتنا بصيغة 24H
       const enhancedPrompt = `استخرج البيانات من الرسالة. ملاحظة هامة جداً: أرجع "وقتنا/localTime" بصيغة 24 ساعة (HH:mm) فقط ليتوافق مع input type time. بينما "وقت الطالب/studentTime" أرجعه كما هو مع الـ AM/PM والمنطقة الزمنية (مثال: 7:00 PM EST).\nالرسالة: ${rawMessage}`;
       
       const response = await fetch("/api/parse", {
@@ -356,27 +366,46 @@ export default function Trials() {
 
   const handleAddTrial = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!studentInfo || !teacherId) return showToast('يرجى إكمال البيانات الأساسية', 'error');
     setLoading(true);
+
+    const validation = trialSchema.safeParse({
+      studentInfo,
+      subjects,
+      teacherId,
+      familyGroupLink: familyGroupLink.trim(),
+      trialDate,
+      localTime,
+      studentTime
+    });
+
+    if (!validation.success) {
+      showToast(validation.error.issues[0].message, 'error');
+      setLoading(false);
+      return;
+    }
+
+    const validatedData = validation.data;
     
     const uniqueId = `TR-${Date.now()}`; 
-    const selectedTeacher = teachers.find(t => t.id === teacherId);
+    const selectedTeacher = teachers.find(t => t.id === validatedData.teacherId);
 
     const { error } = await supabase.from('trials').insert([{ 
       id: uniqueId, 
       supervisor_id: currentUserId,
-      student_name: studentInfo,
-      subjects: subjects,
-      teacher_id: teacherId, 
-      trial_date: trialDate,
-      family_group_link: familyGroupLink,
+      student_name: validatedData.studentInfo,
+      subjects: validatedData.subjects || '',
+      teacher_id: validatedData.teacherId, 
+      trial_date: validatedData.trialDate || '',
+      family_group_link: validatedData.familyGroupLink || '',
       created_by_user: currentUser,
       status: 'pending',
-      local_time: localTime, // 👈 سيحفظ بصيغة HH:mm
+      local_time: validatedData.localTime || '',
       is_deleted: false
     }]);
 
-    if (!error) {
+    if (error) {
+      showToast('حدث خطأ أثناء الإضافة.', 'error');
+    } else {
       const translateDay = (d: string) => {
         const m:any = {'اليوم':'today','غدًا':'tomorrow','السبت':'on Saturday','الأحد':'on Sunday','الإثنين':'on Monday','الثلاثاء':'on Tuesday','الأربعاء':'on Wednesday','الخميس':'on Thursday','الجمعة':'on Friday'};
         return m[d] || 'today';
@@ -385,21 +414,18 @@ export default function Trials() {
       const zoomLink = selectedTeacher?.zoom_link || '[يرجى إضافة رابط زووم للمعلم]';
       const titleEn = selectedTeacher?.gender === 'female' ? 'Ms.' : 'Mr.';
 
-      // 👈 تحويل توقيتنا من صيغة 24 إلى AM/PM في المراسلات
-      const formattedLocalTime = formatToAMPM(localTime);
+      const formattedLocalTime = formatToAMPM(validatedData.localTime || '');
 
-      const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${studentInfo}\nالمادة: ${subjects}\nيوم الحصة: ${trialDay}\nالموعد بتوقيت الطالب: ${studentTime}\nالموعد بتوقيتنا: ${formattedLocalTime}\nبالتوفيق!`;
+      const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${validatedData.studentInfo}\nالمادة: ${validatedData.subjects}\nيوم الحصة: ${trialDay}\nالموعد بتوقيت الطالب: ${validatedData.studentTime}\nالموعد بتوقيتنا: ${formattedLocalTime}\nبالتوفيق!`;
       
-      const familyMsg = `You have been scheduled with teacher ${titleEn} ${selectedTeacher?.full_name}, and your session is ${translateDay(trialDay)}, in shaa Allah, at ${studentTime} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n${zoomLink}`;
+      const familyMsg = `You have been scheduled with teacher ${titleEn} ${selectedTeacher?.full_name}, and your session is ${translateDay(trialDay)}, in shaa Allah, at ${validatedData.studentTime} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n${zoomLink}`;
       
-      setGeneratedMessages({ teacherMsg, familyMsg, teacherWhatsApp: selectedTeacher?.whatsapp_group_link, familyWhatsApp: familyGroupLink });
+      setGeneratedMessages({ teacherMsg, familyMsg, teacherWhatsApp: selectedTeacher?.whatsapp_group_link, familyWhatsApp: validatedData.familyGroupLink });
       
       localStorage.removeItem(`wahy_trial_draft_${currentUserId}`);
       setRawMessage(''); setStudentInfo(''); setSubjects(''); setFamilyGroupLink(''); setTeacherSearch(''); setTeacherId(''); setLocalTime(''); setStudentTime('');
       showToast('تم حجز الترايل بنجاح!', 'success');
       fetchTrials();
-    } else {
-      showToast('حدث خطأ أثناء الإضافة.', 'error');
     }
     setLoading(false);
   };
@@ -421,7 +447,7 @@ export default function Trials() {
     setEditTeacherId(trial.teacher_id || '');
     setEditFamilyGroupLink(trial.family_group_link || '');
     setEditTrialDate(trial.trial_date || '');
-    setEditLocalTime(trial.local_time || ''); // 👈 تعبئة التوقيت للتعديل
+    setEditLocalTime(trial.local_time || ''); 
     
     if (trial.teacher_id) {
       const selected = teachers.find(t => t.id === trial.teacher_id);
@@ -433,27 +459,45 @@ export default function Trials() {
 
   const handleUpdateTrial = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editStudentInfo || !editTeacherId || !editingTrial) return;
+    if (!editingTrial) return;
     setEditLoading(true);
+
+    const validation = trialSchema.safeParse({
+      studentInfo: editStudentInfo,
+      subjects: editSubjects,
+      teacherId: editTeacherId,
+      familyGroupLink: editFamilyGroupLink.trim(),
+      trialDate: editTrialDate,
+      localTime: editLocalTime,
+      studentTime: '' // لا يهم في التعديل
+    });
+
+    if (!validation.success) {
+      showToast(validation.error.issues[0].message, 'error');
+      setEditLoading(false);
+      return;
+    }
+
+    const validatedData = validation.data;
 
     const { error } = await supabase
       .from('trials')
       .update({
-        student_name: editStudentInfo,
-        subjects: editSubjects,
-        teacher_id: editTeacherId,
-        family_group_link: editFamilyGroupLink,
-        trial_date: editTrialDate,
-        local_time: editLocalTime
+        student_name: validatedData.studentInfo,
+        subjects: validatedData.subjects || '',
+        teacher_id: validatedData.teacherId,
+        family_group_link: validatedData.familyGroupLink || '',
+        trial_date: validatedData.trialDate || '',
+        local_time: validatedData.localTime || ''
       })
       .eq('id', editingTrial.id);
 
-    if (!error) {
+    if (error) {
+      showToast('حدث خطأ أثناء التحديث', 'error');
+    } else {
       showToast('تم تحديث بيانات الترايل بنجاح!', 'success');
       setEditingTrial(null);
       fetchTrials();
-    } else {
-      showToast('حدث خطأ أثناء التحديث', 'error');
     }
     setEditLoading(false);
   };
@@ -672,7 +716,7 @@ export default function Trials() {
               
               <div className="col-span-1 md:col-span-2">
                 <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">رابط جروب الأسرة (WhatsApp)</label>
-                <input type="url" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
+                <input type="text" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
               </div>
               
               <div className="col-span-1">
@@ -687,12 +731,10 @@ export default function Trials() {
               </div>
               <div className="col-span-1">
                 <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">توقيت الطالب (نص حر)</label>
-                {/* 👈 توقيت الطالب يظل نص ليقبل EST و PST */}
                 <input type="text" value={studentTime} onChange={(e) => setStudentTime(e.target.value)} placeholder="مثال: 7:00 PM EST" className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
               </div>
               <div className="col-span-1">
                 <label className="block text-blue-400 text-xs sm:text-sm font-bold mb-2">توقيتنا (دقيق للمنبه)</label>
-                {/* 👈 توقيتنا أصبح Time Picker دقيق جداً */}
                 <input type="time" value={localTime} onChange={(e) => setLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" required />
               </div>
               
