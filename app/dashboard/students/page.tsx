@@ -17,11 +17,9 @@ export default function Students() {
   const [showTrash, setShowTrash] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // 👈 حالات العمليات الجماعية (Bulk Actions)
   const [selectedStudents, setSelectedStudents] = useState<string[]>([]);
   const [bulkLoading, setBulkLoading] = useState(false);
 
-  // حالات فورم إضافة طالب يدوي
   const [fullName, setFullName] = useState('');
   const [age, setAge] = useState('');
   const [subjects, setSubjects] = useState('');
@@ -29,12 +27,10 @@ export default function Students() {
   const [familyGroupLink, setFamilyGroupLink] = useState('');
   const [loading, setLoading] = useState(false);
   
-  // حالات Combobox للبحث عن معلم في الفورم الرئيسي
   const [teacherSearch, setTeacherSearch] = useState('');
   const [isTeacherDropdownOpen, setIsTeacherDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // حالات التعديل (Modal)
   const [editingStudent, setEditingStudent] = useState<any | null>(null);
   const [editFullName, setEditFullName] = useState('');
   const [editAge, setEditAge] = useState('');
@@ -43,12 +39,10 @@ export default function Students() {
   const [editFamilyGroupLink, setEditFamilyGroupLink] = useState('');
   const [editLoading, setEditLoading] = useState(false);
 
-  // حالات Combobox للبحث عن معلم في فورم التعديل
   const [editTeacherSearch, setEditTeacherSearch] = useState('');
   const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
   const editDropdownRef = useRef<HTMLDivElement>(null);
 
-  // حالة الإشعارات
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
 
   const showToast = (msg: string, type: 'success' | 'error') => {
@@ -56,7 +50,6 @@ export default function Students() {
     setTimeout(() => setToast({ msg: '', type: null }), 3000);
   };
 
-  // إغلاق القوائم المنسدلة الذكية عند النقر خارجها
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
@@ -75,12 +68,10 @@ export default function Students() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
 
-  // مسح التحديد الجماعي عند البحث أو تغيير سلة المحذوفات لمنع الأخطاء
   useEffect(() => {
     setSelectedStudents([]);
   }, [showTrash, searchQuery]);
 
-  // مزامنة اسم المعلم المختار في الـ Combobox الرئيسي
   useEffect(() => {
     if (teacherId && teachers.length > 0) {
       const selected = teachers.find(t => t.id === teacherId);
@@ -113,7 +104,8 @@ export default function Students() {
 
   const filteredStudents = useMemo(() => {
     if (!searchQuery) return students;
-    return students.filter(s => s.full_name?.toLowerCase().includes(searchQuery.toLowerCase()));
+    // 👈 تم التعديل هنا لـ student_name
+    return students.filter(s => s.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
   }, [students, searchQuery]);
 
   const filteredTeachersCombobox = useMemo(() => {
@@ -126,9 +118,6 @@ export default function Students() {
     return teachers.filter(t => t.full_name.toLowerCase().includes(editTeacherSearch.toLowerCase()));
   }, [teachers, editTeacherSearch]);
 
-  // ==========================================
-  // دوال العمليات الجماعية (Bulk Operations)
-  // ==========================================
   const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.checked) {
       setSelectedStudents(filteredStudents.map(s => s.id));
@@ -180,7 +169,6 @@ export default function Students() {
     }
     setBulkLoading(false);
   };
-  // ==========================================
 
   const handleAddStudent = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -189,8 +177,8 @@ export default function Students() {
 
     const { data, error } = await supabase.from('students').insert([{
       supervisor_id: currentUserId,
-      full_name: fullName,
-      age: age || '', // تمرير قيمة فارغة بدلاً من undefined
+      student_name: fullName, // 👈 تم التعديل هنا
+      age: age || '', 
       subjects: subjects || '',
       teacher_id: teacherId,
       family_group_link: familyGroupLink || '',
@@ -198,7 +186,6 @@ export default function Students() {
       is_deleted: false
     }]);
 
-    // 🚨 جهاز كشف الأخطاء يعمل هنا
     if (error) {
       console.error("Supabase Error:", error);
       alert(`🚨 رسالة الخطأ من السيرفر:\n\nالرسالة: ${error.message}\nالتفاصيل: ${error.details || 'لا توجد'}\nالكود: ${error.code}`);
@@ -223,7 +210,7 @@ export default function Students() {
 
   const openEditModal = (student: any) => {
     setEditingStudent(student);
-    setEditFullName(student.full_name || '');
+    setEditFullName(student.student_name || ''); // 👈 تم التعديل هنا
     setEditAge(student.age || '');
     setEditSubjects(student.subjects || '');
     setEditTeacherId(student.teacher_id || '');
@@ -245,7 +232,7 @@ export default function Students() {
     const { error } = await supabase
       .from('students')
       .update({
-        full_name: editFullName,
+        student_name: editFullName, // 👈 تم التعديل هنا
         age: editAge || '',
         subjects: editSubjects || '',
         teacher_id: editTeacherId,
@@ -463,7 +450,7 @@ export default function Students() {
                     />
                   </td>
                   <td className="p-4 cursor-pointer" onClick={() => handleSelectStudent(student.id)}>
-                    <div className="font-bold text-white whitespace-nowrap">{student.full_name}</div>
+                    <div className="font-bold text-white whitespace-nowrap">{student.student_name || 'بدون اسم'}</div>
                     <div className="text-[10px] sm:text-xs text-gray-400 mt-1 whitespace-nowrap">
                       {student.subjects || 'لم تحدد المادة'} {student.age ? `(العمر: ${student.age})` : ''}
                     </div>
