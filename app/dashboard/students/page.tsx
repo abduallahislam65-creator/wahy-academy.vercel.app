@@ -3,7 +3,7 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import { z } from 'zod'; 
+import { z } from 'zod';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || '',
@@ -206,7 +206,6 @@ export default function Students() {
     e.preventDefault();
     setLoading(true);
 
-    // 🛡️ الحل السحري: استخدام safeParse التي لا تغضب السيرفر
     const validation = studentSchema.safeParse({
       fullName,
       age,
@@ -216,7 +215,8 @@ export default function Students() {
     });
 
     if (!validation.success) {
-      showToast(validation.error.errors[0].message, 'error');
+      // 👈 تم التعديل هنا إلى issues بدلاً من errors
+      showToast(validation.error.issues[0].message, 'error');
       setLoading(false);
       return;
     }
@@ -276,7 +276,6 @@ export default function Students() {
     if (!editingStudent) return;
     setEditLoading(true);
 
-    // 🛡️ استخدام safeParse في التعديل أيضاً
     const validation = studentSchema.safeParse({
       fullName: editFullName,
       age: editAge,
@@ -286,7 +285,8 @@ export default function Students() {
     });
 
     if (!validation.success) {
-      showToast(validation.error.errors[0].message, 'error');
+      // 👈 تم التعديل هنا إلى issues
+      showToast(validation.error.issues[0].message, 'error');
       setEditLoading(false);
       return;
     }
@@ -740,7 +740,7 @@ export default function Students() {
               <div>
                 <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">جروب WhatsApp</label>
                 <input 
-                  type="text" 
+                  type="url" 
                   value={editFamilyGroupLink} 
                   onChange={(e) => setEditFamilyGroupLink(e.target.value)} 
                   className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" 
