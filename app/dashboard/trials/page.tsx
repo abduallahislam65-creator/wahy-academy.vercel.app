@@ -12,15 +12,16 @@ const supabase = createClient(
 export default function Trials() {
   const [trials, setTrials] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
-  const [globalSettings, setGlobalSettings] = useState<any>(null);
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
   const [currentUserId, setCurrentUserId] = useState<string>(''); 
   const [showTrash, setShowTrash] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
+  // 👈 حالات العمليات الجماعية (Bulk Actions)
   const [selectedTrials, setSelectedTrials] = useState<string[]>([]);
   const [bulkLoading, setBulkLoading] = useState(false);
 
+  // حالات الفورم والذاكرة
   const [rawMessage, setRawMessage] = useState('');
   const [studentInfo, setStudentInfo] = useState(''); 
   const [subjects, setSubjects] = useState(''); 
@@ -35,10 +36,16 @@ export default function Trials() {
   const [generatedMessages, setGeneratedMessages] = useState<any>(null);
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
 
+  // 👈 حالات رابط الحسابات الخاص بالمشرف
+  const [accountingLink, setAccountingLink] = useState('');
+  const [showAccountingInput, setShowAccountingInput] = useState(false);
+
+  // حالات Combobox للبحث عن معلم في الفورم الرئيسي
   const [teacherSearch, setTeacherSearch] = useState('');
   const [isTeacherDropdownOpen, setIsTeacherDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
+  // حالات الاشتراك
   const [subscribingTrial, setSubscribingTrial] = useState<any>(null);
   const [sessionsCount, setSessionsCount] = useState('');
   const [sessionDuration, setSessionDuration] = useState('30');
@@ -46,6 +53,7 @@ export default function Trials() {
   const [subscriptionDate, setSubscriptionDate] = useState(new Date().toISOString().split('T')[0]);
   const [accountMessage, setAccountMessage] = useState('');
 
+  // حالات التعديل (Modal)
   const [editingTrial, setEditingTrial] = useState<any | null>(null);
   const [editStudentInfo, setEditStudentInfo] = useState('');
   const [editSubjects, setEditSubjects] = useState('');
@@ -54,6 +62,7 @@ export default function Trials() {
   const [editTrialDate, setEditTrialDate] = useState('');
   const [editLoading, setEditLoading] = useState(false);
   
+  // حالات Combobox للبحث عن معلم في فورم التعديل
   const [editTeacherSearch, setEditTeacherSearch] = useState('');
   const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
   const editDropdownRef = useRef<HTMLDivElement>(null);
@@ -63,6 +72,7 @@ export default function Trials() {
     setTimeout(() => setToast({ msg: '', type: null }), 3000);
   };
 
+  // إغلاق القوائم المنسدلة عند النقر خارجها
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
@@ -81,6 +91,7 @@ export default function Trials() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
 
+  // 👈 مسح التحديد الجماعي عند البحث أو تغيير سلة المحذوفات
   useEffect(() => {
     setSelectedTrials([]);
   }, [showTrash, searchQuery]);
@@ -141,14 +152,15 @@ export default function Trials() {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
       setCurrentUserId(user.id);
-      const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
-      if (profile) setCurrentUser(profile.full_name || 'موظف');
+      // 👈 تم إضافة جلب رابط الحسابات الخاص بالمشرف من جدول profiles
+      const { data: profile } = await supabase.from('profiles').select('full_name, accounting_whatsapp_link').eq('id', user.id).single();
+      if (profile) {
+        setCurrentUser(profile.full_name || 'موظف');
+        setAccountingLink(profile.accounting_whatsapp_link || '');
+      }
     }
     const { data: tData } = await supabase.from('teachers').select('id, full_name, gender, zoom_link, whatsapp_group_link').eq('is_active', true).eq('is_deleted', false);
     if (tData) setTeachers(tData);
-
-    const { data: gData } = await supabase.from('global_settings').select('*').eq('id', 1).single();
-    if (gData) setGlobalSettings(gData);
 
     fetchTrials();
   };
@@ -160,6 +172,18 @@ export default function Trials() {
       .eq('is_deleted', showTrash)
       .order('created_at', { ascending: false });
     if (data) setTrials(data);
+  };
+
+  // 👈 دالة حفظ رابط الحسابات في ملف المشرف
+  const handleSaveAccountingLink = async () => {
+    if (!accountingLink) return showToast('يرجى إدخال الرابط أولاً', 'error');
+    const { error } = await supabase.from('profiles').update({ accounting_whatsapp_link: accountingLink }).eq('id', currentUserId);
+    if (!error) {
+      showToast('تم حفظ رابط جروب الحسابات الخاص بك بنجاح! 💾', 'success');
+      setShowAccountingInput(false);
+    } else {
+      showToast('حدث خطأ أثناء حفظ الرابط', 'error');
+    }
   };
 
   const filteredTrials = useMemo(() => {
@@ -326,7 +350,7 @@ export default function Trials() {
       window.open(link, '_blank');
       showToast('تم النسخ وفتح الجروب! 🚀', 'success');
     } else {
-      showToast('تم النسخ! (رابط الجروب غير متوفر)', 'success');
+      showToast('تم النسخ! (رابط الجروب غير متوفر)', 'error');
     }
   };
 
@@ -393,7 +417,6 @@ export default function Trials() {
     e.preventDefault();
     if (!sessionsCount || !hourlyRate) return showToast('يرجى إكمال التفاصيل المالية', 'error');
     
-    // 👈 التعديل السحري هنا: دمج student_name و family_name في التسجيل
     const { data: insertedStudents, error: studentError } = await supabase.from('students').insert([{
       supervisor_id: currentUserId, 
       student_name: subscribingTrial.student_name || 'بدون اسم',
@@ -774,7 +797,7 @@ export default function Trials() {
                   type="text"
                   value={editTeacherSearch}
                   onChange={(e) => {
-                    setEditTeacherSearch(e.target.value);
+                    setTeacherSearch(e.target.value);
                     setEditTeacherId('');
                     setIsEditTeacherDropdownOpen(true);
                   }}
@@ -862,11 +885,35 @@ export default function Trials() {
         </div>
       )}
 
+      {/* 👈 هنا تمت إضافة واجهة جروب الحسابات الذكية */}
       {accountMessage && !showTrash && (
         <div className="bg-[#1b212b] border border-[#C5A059]/50 rounded-xl p-4 sm:p-6 shadow-xl">
-          <h3 className="text-sm font-bold text-[#C5A059] mb-2">رسالة الحسابات جاهزة!</h3>
+          <div className="flex justify-between items-center mb-2">
+            <h3 className="text-sm font-bold text-[#C5A059]">رسالة الحسابات جاهزة!</h3>
+            <button onClick={() => setShowAccountingInput(!showAccountingInput)} className="text-xs text-gray-400 hover:text-white transition-colors">
+              ⚙️ تعديل رابط الحسابات
+            </button>
+          </div>
+          
           <textarea readOnly value={accountMessage} className="w-full h-32 bg-[#0d1015] border border-[#232936] rounded-lg p-4 text-white text-sm resize-none outline-none mb-3 text-right" />
-          <button onClick={() => sendToWhatsApp(accountMessage, globalSettings?.accounting_whatsapp_link)} className="w-full bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] py-2.5 rounded-lg font-bold text-sm">
+          
+          {(!accountingLink || showAccountingInput) ? (
+            <div className="flex flex-col sm:flex-row gap-2 mb-3">
+              <input 
+                type="url" 
+                value={accountingLink} 
+                onChange={(e) => setAccountingLink(e.target.value)} 
+                placeholder="ضع رابط جروب الحسابات الخاص بك هنا..." 
+                className="flex-1 bg-[#0d1015] border border-emerald-900/50 text-white px-3 py-2 rounded-lg text-sm outline-none focus:border-emerald-500"
+                dir="ltr"
+              />
+              <button onClick={handleSaveAccountingLink} className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-bold transition-colors">
+                حفظ الرابط
+              </button>
+            </div>
+          ) : null}
+
+          <button onClick={() => sendToWhatsApp(accountMessage, accountingLink)} className="w-full bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] py-2.5 rounded-lg font-bold text-sm transition-colors mt-2">
             نسخ وفتح جروب الحسابات 💰
           </button>
         </div>
