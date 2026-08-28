@@ -16,13 +16,11 @@ export default function Trials() {
   const [currentUserId, setCurrentUserId] = useState<string>(''); 
   const [showTrash, setShowTrash] = useState(false);
   
-  // 👈 حالات الفلاتر والبحث المتقدم
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterTeacher, setFilterTeacher] = useState('all');
   const [filterDate, setFilterDate] = useState('');
 
-  // 👈 حالات نظام الدفعات (Pagination)
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 25;
 
@@ -63,6 +61,7 @@ export default function Trials() {
   const [editTeacherId, setEditTeacherId] = useState('');
   const [editFamilyGroupLink, setEditFamilyGroupLink] = useState('');
   const [editTrialDate, setEditTrialDate] = useState('');
+  const [editLocalTime, setEditLocalTime] = useState(''); // 👈 حالة تعديل التوقيت
   const [editLoading, setEditLoading] = useState(false);
   
   const [editTeacherSearch, setEditTeacherSearch] = useState('');
@@ -89,10 +88,9 @@ export default function Trials() {
 
   useEffect(() => {
     fetchInitialData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
 
-  // العودة للصفحة الأولى عند تغيير الفلاتر
   useEffect(() => {
     setCurrentPage(1);
   }, [searchQuery, filterStatus, filterTeacher, filterDate, showTrash]);
@@ -101,7 +99,6 @@ export default function Trials() {
     setSelectedTrials([]);
   }, [showTrash, searchQuery, filterStatus, filterTeacher, filterDate]);
 
-  // عزل المسودات: استرجاع المسودة برقم المشرف
   useEffect(() => {
     if (!currentUserId) return;
     const draft = localStorage.getItem(`wahy_trial_draft_${currentUserId}`);
@@ -121,7 +118,6 @@ export default function Trials() {
     }
   }, [currentUserId]);
 
-  // عزل المسودات: حفظ المسودة برقم المشرف
   useEffect(() => {
     if (!currentUserId) return;
     const draft = { rawMessage, studentInfo, subjects, trialDay, trialDate, studentTime, localTime, teacherId, familyGroupLink };
@@ -193,7 +189,6 @@ export default function Trials() {
     }
   };
 
-  // 👈 تطبيق الفلاتر المتقدمة
   const filteredTrials = useMemo(() => {
     let filtered = trials;
     if (searchQuery) filtered = filtered.filter(t => t.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
@@ -203,7 +198,6 @@ export default function Trials() {
     return filtered;
   }, [trials, searchQuery, filterStatus, filterTeacher, filterDate]);
 
-  // 👈 تطبيق نظام الدفعات (Pagination)
   const paginatedTrials = useMemo(() => {
     const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
     return filteredTrials.slice(startIndex, startIndex + ITEMS_PER_PAGE);
@@ -268,9 +262,39 @@ export default function Trials() {
       setSelectedTrials([]);
       fetchTrials();
     } else {
-      showToast(`حدث خطأ أثناء الإجراء الجماعي.`, 'error');
+      showToast('حدث خطأ أثناء الإجراء الجماعي.', 'error');
     }
     setBulkLoading(false);
+  };
+
+  // 👈 دالة إفراغ سلة الترايلات
+  const handleEmptyTrash = async () => {
+    if (!confirm('🚨 تحذير: سيتم مسح الترايلات المحذوفة نهائياً من قاعدة البيانات. الاستمرار؟')) return;
+    if (!confirm('تأكيد أخير: هل أنت متأكد من تنظيف السلة؟ 🧨')) return;
+    
+    setBulkLoading(true);
+    const { error } = await supabase.from('trials').delete().eq('is_deleted', true);
+    
+    if (!error) {
+      showToast('تم تنظيف السلة بالكامل! 🧹', 'success');
+      fetchTrials();
+      setSelectedTrials([]);
+    } else {
+      showToast('حدث خطأ أثناء التنظيف.', 'error');
+    }
+    setBulkLoading(false);
+  };
+
+  // 👈 دالة الحذف النهائي الفردي للترايل
+  const handleHardDeleteSingle = async (trialId: string) => {
+    if (!confirm('⚠️ تحذير: سيتم مسح هذا الترايل نهائياً. هل أنت متأكد؟')) return;
+    const { error } = await supabase.from('trials').delete().eq('id', trialId);
+    if (!error) {
+      showToast('تم الحذف النهائي بنجاح 🧹', 'success');
+      fetchTrials();
+    } else {
+      showToast('حدث خطأ أثناء الحذف.', 'error');
+    }
   };
 
   const parseSafeString = (val: any) => {
@@ -281,11 +305,23 @@ export default function Trials() {
     return String(val);
   };
 
+  // 👈 دالة تحويل 24 ساعة إلى AM/PM للرسائل
+  const formatToAMPM = (time24: string) => {
+    if (!time24) return '';
+    const [hourString, minute] = time24.split(':');
+    let hour = parseInt(hourString, 10);
+    const ampm = hour >= 12 ? 'PM' : 'AM';
+    hour = hour % 12;
+    hour = hour ? hour : 12; // الساعة 0 تصبح 12
+    return `${hour}:${minute} ${ampm}`;
+  };
+
   const handleSmartParse = async () => {
     if (!rawMessage) return showToast("يرجى لصق رسالة الترايل أولاً!", "error");
     setLoading(true);
     try {
-      const enhancedPrompt = `استخرج البيانات من الرسالة. ملاحظة: توقيت الطالب عادة يكون (EST, CST, PST, MST).\nالرسالة: ${rawMessage}`;
+      // 👈 توجيه صارم للذكاء الاصطناعي لإخراج وقتنا بصيغة 24H
+      const enhancedPrompt = `استخرج البيانات من الرسالة. ملاحظة هامة جداً: أرجع "وقتنا/localTime" بصيغة 24 ساعة (HH:mm) فقط ليتوافق مع input type time. بينما "وقت الطالب/studentTime" أرجعه كما هو مع الـ AM/PM والمنطقة الزمنية (مثال: 7:00 PM EST).\nالرسالة: ${rawMessage}`;
       
       const response = await fetch("/api/parse", {
         method: "POST",
@@ -336,6 +372,7 @@ export default function Trials() {
       family_group_link: familyGroupLink,
       created_by_user: currentUser,
       status: 'pending',
+      local_time: localTime, // 👈 سيحفظ بصيغة HH:mm
       is_deleted: false
     }]);
 
@@ -348,14 +385,17 @@ export default function Trials() {
       const zoomLink = selectedTeacher?.zoom_link || '[يرجى إضافة رابط زووم للمعلم]';
       const titleEn = selectedTeacher?.gender === 'female' ? 'Ms.' : 'Mr.';
 
-      const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${studentInfo}\nالمادة: ${subjects}\nيوم الحصة: ${trialDay}\nالموعد بتوقيت الطالب: ${studentTime}\nالموعد بتوقيتنا: ${localTime}\nبالتوفيق!`;
+      // 👈 تحويل توقيتنا من صيغة 24 إلى AM/PM في المراسلات
+      const formattedLocalTime = formatToAMPM(localTime);
+
+      const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${studentInfo}\nالمادة: ${subjects}\nيوم الحصة: ${trialDay}\nالموعد بتوقيت الطالب: ${studentTime}\nالموعد بتوقيتنا: ${formattedLocalTime}\nبالتوفيق!`;
       
       const familyMsg = `You have been scheduled with teacher ${titleEn} ${selectedTeacher?.full_name}, and your session is ${translateDay(trialDay)}, in shaa Allah, at ${studentTime} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n${zoomLink}`;
       
       setGeneratedMessages({ teacherMsg, familyMsg, teacherWhatsApp: selectedTeacher?.whatsapp_group_link, familyWhatsApp: familyGroupLink });
       
       localStorage.removeItem(`wahy_trial_draft_${currentUserId}`);
-      setRawMessage(''); setStudentInfo(''); setSubjects(''); setFamilyGroupLink(''); setTeacherSearch(''); setTeacherId('');
+      setRawMessage(''); setStudentInfo(''); setSubjects(''); setFamilyGroupLink(''); setTeacherSearch(''); setTeacherId(''); setLocalTime(''); setStudentTime('');
       showToast('تم حجز الترايل بنجاح!', 'success');
       fetchTrials();
     } else {
@@ -381,6 +421,7 @@ export default function Trials() {
     setEditTeacherId(trial.teacher_id || '');
     setEditFamilyGroupLink(trial.family_group_link || '');
     setEditTrialDate(trial.trial_date || '');
+    setEditLocalTime(trial.local_time || ''); // 👈 تعبئة التوقيت للتعديل
     
     if (trial.teacher_id) {
       const selected = teachers.find(t => t.id === trial.teacher_id);
@@ -402,7 +443,8 @@ export default function Trials() {
         subjects: editSubjects,
         teacher_id: editTeacherId,
         family_group_link: editFamilyGroupLink,
-        trial_date: editTrialDate
+        trial_date: editTrialDate,
+        local_time: editLocalTime
       })
       .eq('id', editingTrial.id);
 
@@ -494,9 +536,9 @@ export default function Trials() {
   return (
     <div className="p-4 md:p-6 space-y-6 pb-24 scroll-smooth">
       <style dangerouslySetInnerHTML={{__html: `
-        input[type="date"] { color-scheme: dark; }
-        input[type="date"]::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 0.8; transition: 0.2s; }
-        input[type="date"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
+        input[type="date"], input[type="time"] { color-scheme: dark; }
+        input[type="date"]::-webkit-calendar-picker-indicator, input[type="time"]::-webkit-calendar-picker-indicator { cursor: pointer; opacity: 0.8; transition: 0.2s; }
+        input[type="date"]::-webkit-calendar-picker-indicator:hover, input[type="time"]::-webkit-calendar-picker-indicator:hover { opacity: 1; }
         @keyframes slideInDown { from { transform: translateY(-100%); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
         .toast-enter { animation: slideInDown 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
       `}} />
@@ -537,16 +579,27 @@ export default function Trials() {
             {showTrash ? 'ترايلات تم نقلها للسلة (يمكن استرجاعها)' : 'أتمتة وحجز الحصص التجريبية'}
           </p>
         </div>
-        <button
-          onClick={() => setShowTrash(!showTrash)}
-          className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${
-            showTrash 
-              ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' 
-              : 'bg-red-900/20 text-red-400 border border-red-900/50 hover:bg-red-900/40'
-          }`}
-        >
-          <span>{showTrash ? '📝 عرض الترايلات الحالية' : '🗑️ سلة المحذوفات'}</span>
-        </button>
+        <div className="flex gap-2">
+          {showTrash && trials.length > 0 && (
+            <button
+              onClick={handleEmptyTrash}
+              disabled={bulkLoading}
+              className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2"
+            >
+              <span>🧨 تنظيف السلة</span>
+            </button>
+          )}
+          <button
+            onClick={() => setShowTrash(!showTrash)}
+            className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${
+              showTrash 
+                ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' 
+                : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'
+            }`}
+          >
+            <span>{showTrash ? '📝 عرض الترايلات الحالية' : '🗑️ سلة المحذوفات'}</span>
+          </button>
+        </div>
       </div>
 
       {!showTrash && (
@@ -633,12 +686,14 @@ export default function Trials() {
                 <input type="date" lang="en-GB" value={trialDate} onChange={(e) => setTrialDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
               </div>
               <div className="col-span-1">
-                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">توقيت الطالب</label>
-                <input type="text" value={studentTime} onChange={(e) => setStudentTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">توقيت الطالب (نص حر)</label>
+                {/* 👈 توقيت الطالب يظل نص ليقبل EST و PST */}
+                <input type="text" value={studentTime} onChange={(e) => setStudentTime(e.target.value)} placeholder="مثال: 7:00 PM EST" className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
               </div>
               <div className="col-span-1">
-                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">توقيتنا</label>
-                <input type="text" value={localTime} onChange={(e) => setLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                <label className="block text-blue-400 text-xs sm:text-sm font-bold mb-2">توقيتنا (دقيق للمنبه)</label>
+                {/* 👈 توقيتنا أصبح Time Picker دقيق جداً */}
+                <input type="time" value={localTime} onChange={(e) => setLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" required />
               </div>
               
               <div className="col-span-1 md:col-span-2">
@@ -675,7 +730,6 @@ export default function Trials() {
         </div>
       )}
 
-      {/* 👈 تصميم جديد وبارز لشريط الفلاتر والبحث */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg space-y-4">
         <div className="flex justify-between items-center border-b border-[#232936] pb-3">
           <h3 className="text-sm font-bold text-[#9BA5B5] flex items-center gap-2">
@@ -737,7 +791,7 @@ export default function Trials() {
                 </th>
                 <th className="p-4">الأسرة / الطالب</th>
                 <th className="p-4">المعلم</th>
-                <th className="p-4">التاريخ</th>
+                <th className="p-4">التاريخ والوقت</th>
                 <th className="p-4 text-center">الحالة</th>
                 <th className="p-4 text-center">الإجراءات</th>
               </tr>
@@ -766,7 +820,8 @@ export default function Trials() {
                       {trial.teachers?.full_name}
                     </td>
                     <td className={`p-4 font-semibold whitespace-nowrap ${overdue ? 'text-red-400' : 'text-gray-300'}`}>
-                      {trial.trial_date}
+                      {trial.trial_date} <br/>
+                      <span className="text-[10px] text-gray-500">{formatToAMPM(trial.local_time)}</span>
                       {overdue && <span className="text-[10px] sm:text-xs block">⚠️ متأخر</span>}
                     </td>
                     <td className="p-4 text-center whitespace-nowrap">
@@ -788,7 +843,10 @@ export default function Trials() {
                           <button onClick={() => handleToggleDelete(trial.id, false)} title="نقل للسلة" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">🗑️</button>
                         </>
                       ) : (
-                        <button onClick={() => handleToggleDelete(trial.id, true)} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️ استرجاع</button>
+                        <>
+                          <button onClick={() => handleToggleDelete(trial.id, true)} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️ استرجاع</button>
+                          <button onClick={() => handleHardDeleteSingle(trial.id)} className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌ حذف نهائي</button>
+                        </>
                       )}
                     </td>
                   </tr>
@@ -798,12 +856,11 @@ export default function Trials() {
           </table>
           {paginatedTrials.length === 0 && (
             <div className="p-8 text-center text-gray-500 font-bold text-sm">
-              لا توجد ترايلات مطابقة للبحث أو الفلتر المختار.
+              لا توجد بيانات مطابقة للبحث أو الفلتر المختار.
             </div>
           )}
         </div>
         
-        {/* 👈 أزرار التحكم في الدفعات (Pagination) */}
         {totalPages > 1 && (
           <div className="p-4 border-t border-[#232936] flex justify-between items-center bg-[#0d1015]">
             <button 
@@ -846,21 +903,22 @@ export default function Trials() {
               </div>
               <div className="flex gap-4">
                 <div className="w-1/2">
-                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المادة</label>
-                  <input 
-                    type="text" 
-                    value={editSubjects} 
-                    onChange={(e) => setEditSubjects(e.target.value)} 
-                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
-                  />
-                </div>
-                <div className="w-1/2">
                   <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تاريخ النظام</label>
                   <input 
                     type="date" 
                     value={editTrialDate} 
                     onChange={(e) => setEditTrialDate(e.target.value)} 
                     className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
+                  />
+                </div>
+                <div className="w-1/2">
+                  <label className="block text-blue-400 text-xs sm:text-sm font-bold mb-2">توقيتنا (24 ساعة)</label>
+                  <input 
+                    type="time" 
+                    value={editLocalTime} 
+                    onChange={(e) => setEditLocalTime(e.target.value)} 
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-blue-500" 
+                    dir="ltr"
                   />
                 </div>
               </div>
@@ -902,16 +960,6 @@ export default function Trials() {
                 )}
               </div>
 
-              <div>
-                <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">جروب WhatsApp</label>
-                <input 
-                  type="url" 
-                  value={editFamilyGroupLink} 
-                  onChange={(e) => setEditFamilyGroupLink(e.target.value)} 
-                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" 
-                  dir="ltr" 
-                />
-              </div>
               <div className="flex gap-3 pt-3">
                 <button type="submit" disabled={editLoading} className="flex-1 bg-gradient-to-r from-[#C5A059] to-[#D4AF37] text-[#12151c] font-bold py-2.5 rounded-lg text-sm">
                   {editLoading ? 'جاري الحفظ...' : 'حفظ التعديلات'}
