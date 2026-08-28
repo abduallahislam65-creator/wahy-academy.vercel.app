@@ -3,11 +3,27 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
+import { z } from 'zod'; // 👈 استدعاء الحارس الذكي
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || '',
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
 );
+
+// 🛡️ درع الحماية (Zod Schema): شروط صارمة لإدخال البيانات
+const studentSchema = z.object({
+  fullName: z.string()
+    .min(3, { message: 'اسم الطالب يجب أن يكون 3 حروف على الأقل' })
+    .max(50, { message: 'الاسم طويل جداً، الحد الأقصى 50 حرف' })
+    .regex(/^[\u0600-\u06FF\a-zA-Z\s]+$/, { message: 'الاسم يجب أن يحتوي على حروف فقط (بدون أرقام أو رموز)' }),
+  age: z.string().max(20, { message: 'العمر المدخل غير منطقي' }).optional(),
+  subjects: z.string().max(100, { message: 'المواد المدخلة تتجاوز الحد المسموح' }).optional(),
+  teacherId: z.string().min(1, { message: 'يجب اختيار المعلم' }),
+  familyGroupLink: z.union([
+    z.literal(''),
+    z.string().url({ message: 'يجب إدخال رابط صحيح يبدأ بـ http أو https' })
+  ]).optional(),
+});
 
 export default function Students() {
   const [students, setStudents] = useState<any[]>([]);
@@ -16,12 +32,10 @@ export default function Students() {
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [showTrash, setShowTrash] = useState(false);
   
-  // 👈 حالات الفلاتر والبحث المتقدم
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterTeacher, setFilterTeacher] = useState('all');
 
-  // 👈 حالات نظام الدفعات (Pagination)
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 25;
 
@@ -76,7 +90,6 @@ export default function Students() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
 
-  // العودة للصفحة الأولى وتفريغ التحديد عند تغيير الفلاتر
   useEffect(() => {
     setCurrentPage(1);
     setSelectedStudents([]);
@@ -112,7 +125,6 @@ export default function Students() {
     if (data) setStudents(data);
   };
 
-  // 👈 تطبيق الفلاتر المتقدمة
   const filteredStudents = useMemo(() => {
     let filtered = students;
     if (searchQuery) filtered = filtered.filter(s => s.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
@@ -121,7 +133,6 @@ export default function Students() {
     return filtered;
   }, [students, searchQuery, filterStatus, filterTeacher]);
 
-  // 👈 تطبيق نظام الدفعات (Pagination)
   const paginatedStudents = useMemo(() => {
     const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
     return filteredStudents.slice(startIndex, startIndex + ITEMS_PER_PAGE);
@@ -193,31 +204,46 @@ export default function Students() {
 
   const handleAddStudent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName || !teacherId) return showToast('يرجى إدخال اسم الطالب واختيار المعلم', 'error');
     setLoading(true);
 
-    const { data, error } = await supabase.from('students').insert([{
-      supervisor_id: currentUserId,
-      student_name: fullName,
-      family_name: fullName,
-      age: age || '', 
-      subjects: subjects || '',
-      teacher_id: teacherId,
-      family_group_link: familyGroupLink || '',
-      status: 'active',
-      is_deleted: false
-    }]);
+    try {
+      // 🛡️ تفعيل الحارس للفحص قبل الإرسال لقاعدة البيانات
+      const validatedData = studentSchema.parse({
+        fullName,
+        age,
+        subjects,
+        teacherId,
+        familyGroupLink: familyGroupLink.trim()
+      });
 
-    if (error) {
-      console.error("Supabase Error:", error);
-      alert(`🚨 رسالة الخطأ من السيرفر:\n\nالرسالة: ${error.message}\nالتفاصيل: ${error.details || 'لا توجد'}\nالكود: ${error.code}`);
-      showToast('حدث خطأ أثناء تسجيل الطالب', 'error');
-    } else {
+      const { data, error } = await supabase.from('students').insert([{
+        supervisor_id: currentUserId,
+        student_name: validatedData.fullName,
+        family_name: validatedData.fullName,
+        age: validatedData.age || '', 
+        subjects: validatedData.subjects || '',
+        teacher_id: validatedData.teacherId,
+        family_group_link: validatedData.familyGroupLink || '',
+        status: 'active',
+        is_deleted: false
+      }]);
+
+      if (error) throw error;
+
       showToast('تم تسجيل الطالب بنجاح! 🎉', 'success');
       setFullName(''); setAge(''); setSubjects(''); setTeacherId(''); setTeacherSearch(''); setFamilyGroupLink('');
       fetchStudents();
+
+    } catch (error: any) {
+      // التقاط رسائل الخطأ من الحارس أو من قاعدة البيانات
+      if (error instanceof z.ZodError) {
+        showToast(error.errors[0].message, 'error');
+      } else {
+        showToast('حدث خطأ أثناء تسجيل الطالب', 'error');
+      }
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   const handleUpdateStatus = async (studentId: string, newStatus: string) => {
@@ -248,29 +274,46 @@ export default function Students() {
 
   const handleUpdateStudent = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editFullName || !editTeacherId || !editingStudent) return;
+    if (!editingStudent) return;
     setEditLoading(true);
 
-    const { error } = await supabase
-      .from('students')
-      .update({
-        student_name: editFullName, 
-        family_name: editFullName,
-        age: editAge || '',
-        subjects: editSubjects || '',
-        teacher_id: editTeacherId,
-        family_group_link: editFamilyGroupLink || ''
-      })
-      .eq('id', editingStudent.id);
+    try {
+      // 🛡️ تفعيل الحارس للفحص في نموذج التعديل أيضاً
+      const validatedData = studentSchema.parse({
+        fullName: editFullName,
+        age: editAge,
+        subjects: editSubjects,
+        teacherId: editTeacherId,
+        familyGroupLink: editFamilyGroupLink.trim()
+      });
 
-    if (!error) {
+      const { error } = await supabase
+        .from('students')
+        .update({
+          student_name: validatedData.fullName, 
+          family_name: validatedData.fullName,
+          age: validatedData.age || '',
+          subjects: validatedData.subjects || '',
+          teacher_id: validatedData.teacherId,
+          family_group_link: validatedData.familyGroupLink || ''
+        })
+        .eq('id', editingStudent.id);
+
+      if (error) throw error;
+
       showToast('تم تحديث بيانات الطالب بنجاح!', 'success');
       setEditingStudent(null);
       fetchStudents();
-    } else {
-      showToast('حدث خطأ أثناء تحديث البيانات', 'error');
+
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        showToast(error.errors[0].message, 'error');
+      } else {
+        showToast('حدث خطأ أثناء تحديث البيانات', 'error');
+      }
+    } finally {
+      setEditLoading(false);
     }
-    setEditLoading(false);
   };
 
   const handleToggleDelete = async (studentId: string, currentDeletedState: boolean) => {
@@ -290,7 +333,6 @@ export default function Students() {
     }
   };
 
-  // 👈 دالة الحذف النهائي الفردي (Hard Delete)
   const handleHardDeleteSingle = async (studentId: string) => {
     if (!confirm('⚠️ تحذير: سيتم مسح هذا الطالب نهائياً من قاعدة البيانات. هل أنت متأكد؟')) return;
     
@@ -304,7 +346,6 @@ export default function Students() {
     }
   };
 
-  // 👈 دالة إفراغ السلة بالكامل (Empty Trash)
   const handleEmptyTrash = async () => {
     if (!confirm('🚨 تحذير خطير: سيتم مسح جميع الطلاب في السلة نهائياً ولا يمكن استرجاعهم! هل تريد الاستمرار؟')) return;
     if (!confirm('تأكيد أخير: هل أنت متأكد 100% من تنظيف السلة بالكامل؟ 🧨')) return;
@@ -333,14 +374,12 @@ export default function Students() {
   return (
     <div className="space-y-6 pb-24">
       
-      {/* نظام الإشعارات */}
       {toast.msg && (
         <div className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-full shadow-2xl font-bold text-sm flex items-center gap-2 ${toast.type === 'success' ? 'bg-emerald-500 text-white border border-emerald-400' : 'bg-red-500 text-white border border-red-400'}`}>
           <span>{toast.type === 'success' ? '✅' : '⚠️'}</span> {toast.msg}
         </div>
       )}
 
-      {/* الشريط العائم للعمليات الجماعية */}
       {selectedStudents.length > 0 && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-[#161a22] border border-[#C5A059] shadow-[0_10px_40px_rgba(0,0,0,0.6)] rounded-2xl px-4 py-3 flex items-center justify-between sm:justify-center gap-3 sm:gap-6 w-[95%] sm:w-auto overflow-x-auto whitespace-nowrap">
           <span className="bg-[#C5A059] text-[#12151c] font-bold px-3 py-1.5 rounded-lg text-sm">
@@ -363,7 +402,6 @@ export default function Students() {
         </div>
       )}
 
-      {/* شريط العنوان وزر سلة المحذوفات */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-200">
@@ -374,7 +412,6 @@ export default function Students() {
           </p>
         </div>
         <div className="flex gap-2">
-          {/* 👈 زر إفراغ السلة (يظهر فقط داخل السلة) */}
           {showTrash && students.length > 0 && (
             <button
               onClick={handleEmptyTrash}
@@ -397,7 +434,6 @@ export default function Students() {
         </div>
       </div>
       
-      {/* إضافة طالب يدوي */}
       {!showTrash && (
         <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg">
           <h2 className="text-base sm:text-lg font-bold text-white mb-4 flex items-center gap-2">
@@ -456,7 +492,7 @@ export default function Students() {
 
             <div className="col-span-1 md:col-span-2">
               <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">رابط جروب الأسرة (WhatsApp)</label>
-              <input type="url" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
+              <input type="text" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
             </div>
             <div className="col-span-1 md:col-span-4 mt-2">
               <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-[#C5A059] to-[#D4AF37] hover:from-[#D4AF37] hover:to-[#C5A059] text-[#12151c] font-bold px-4 py-3 rounded-lg flex items-center justify-center gap-2 text-sm sm:text-base">
@@ -467,7 +503,6 @@ export default function Students() {
         </div>
       )}
 
-      {/* 👈 شريط الفلاتر والبحث المتقدم */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg space-y-4">
         <div className="flex justify-between items-center border-b border-[#232936] pb-3">
           <h3 className="text-sm font-bold text-[#9BA5B5] flex items-center gap-2">
@@ -508,7 +543,6 @@ export default function Students() {
         </div>
       </div>
 
-      {/* جدول الطلاب */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg overflow-hidden">
         <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
           <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5]">
@@ -590,7 +624,6 @@ export default function Students() {
                       ) : (
                         <>
                           <button onClick={() => handleToggleDelete(student.id, true)} title="استرجاع الطالب" className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️ استرجاع</button>
-                          {/* 👈 زر الحذف النهائي الفردي يظهر هنا في السلة */}
                           <button onClick={() => handleHardDeleteSingle(student.id)} title="حذف نهائي (لا يمكن الاسترجاع)" className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌ حذف نهائي</button>
                         </>
                       )}
@@ -607,7 +640,6 @@ export default function Students() {
           )}
         </div>
         
-        {/* 👈 أزرار التحكم في الدفعات (Pagination) */}
         {totalPages > 1 && (
           <div className="p-4 border-t border-[#232936] flex justify-between items-center bg-[#0d1015]">
             <button 
@@ -631,7 +663,6 @@ export default function Students() {
         )}
       </div>
 
-      {/* نافذة التعديل المنبثقة (Edit Modal) */}
       {editingStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto">
@@ -676,7 +707,7 @@ export default function Students() {
                   type="text"
                   value={editTeacherSearch}
                   onChange={(e) => {
-                    setEditTeacherSearch(e.target.value);
+                    setTeacherSearch(e.target.value);
                     setEditTeacherId('');
                     setIsEditTeacherDropdownOpen(true);
                   }}
@@ -710,7 +741,7 @@ export default function Students() {
               <div>
                 <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">جروب WhatsApp</label>
                 <input 
-                  type="url" 
+                  type="text" 
                   value={editFamilyGroupLink} 
                   onChange={(e) => setEditFamilyGroupLink(e.target.value)} 
                   className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" 
