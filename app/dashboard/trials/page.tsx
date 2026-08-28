@@ -101,7 +101,7 @@ export default function Trials() {
     setSelectedTrials([]);
   }, [showTrash, searchQuery, filterStatus, filterTeacher, filterDate]);
 
-  // 👈 عزل المسودات: استرجاع المسودة برقم المشرف
+  // عزل المسودات: استرجاع المسودة برقم المشرف
   useEffect(() => {
     if (!currentUserId) return;
     const draft = localStorage.getItem(`wahy_trial_draft_${currentUserId}`);
@@ -121,7 +121,7 @@ export default function Trials() {
     }
   }, [currentUserId]);
 
-  // 👈 عزل المسودات: حفظ المسودة برقم المشرف
+  // عزل المسودات: حفظ المسودة برقم المشرف
   useEffect(() => {
     if (!currentUserId) return;
     const draft = { rawMessage, studentInfo, subjects, trialDay, trialDate, studentTime, localTime, teacherId, familyGroupLink };
@@ -268,7 +268,7 @@ export default function Trials() {
       setSelectedTrials([]);
       fetchTrials();
     } else {
-      showToast('حدث خطأ أثناء الإجراء الجماعي.`, 'error');
+      showToast(`حدث خطأ أثناء الإجراء الجماعي.`, 'error');
     }
     setBulkLoading(false);
   };
@@ -595,7 +595,7 @@ export default function Trials() {
                   className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
                   required
                 />
-                {isTeacherDropdownOpen && teachers.length > 0 && (
+                {isTeacherDropdownOpen && filteredTeachersCombobox.length > 0 && (
                   <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
                     {filteredTeachersCombobox.map((t) => (
                       <li
@@ -675,30 +675,45 @@ export default function Trials() {
         </div>
       )}
 
-      {/* 👈 شريط الفلاتر والبحث المتقدم */}
-      <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 shadow-lg flex flex-col md:flex-row items-center gap-3">
-        <div className="flex-1 w-full flex items-center gap-3 bg-[#0d1015] border border-[#232936] px-4 py-2 rounded-lg">
-          <span className="text-xl">🔍</span>
-          <input 
-            type="text" 
-            value={searchQuery} 
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ابحث باسم الطالب..." 
-            className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
-          />
+      {/* 👈 تصميم جديد وبارز لشريط الفلاتر والبحث */}
+      <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg space-y-4">
+        <div className="flex justify-between items-center border-b border-[#232936] pb-3">
+          <h3 className="text-sm font-bold text-[#9BA5B5] flex items-center gap-2">
+            <span className="text-lg">🎛️</span> أدوات الفلترة والبحث
+          </h3>
+          {(searchQuery || filterStatus !== 'all' || filterTeacher !== 'all' || filterDate) && (
+            <button 
+              onClick={() => { setSearchQuery(''); setFilterStatus('all'); setFilterTeacher('all'); setFilterDate(''); }} 
+              className="text-xs bg-red-900/20 text-red-400 hover:bg-red-600 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors"
+            >
+              ❌ مسح الفلاتر
+            </button>
+          )}
         </div>
-        <div className="flex gap-3 w-full md:w-auto">
-          <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1">
-            <option value="all">كل الحالات</option>
-            <option value="pending">في الانتظار</option>
-            <option value="success">اشترك</option>
-            <option value="failed">فشل</option>
-          </select>
-          <select value={filterTeacher} onChange={(e) => setFilterTeacher(e.target.value)} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1">
-            <option value="all">كل المعلمين</option>
-            {teachers.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}
-          </select>
-          <input type="date" value={filterDate} onChange={(e) => setFilterDate(e.target.value)} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1" />
+        <div className="flex flex-col lg:flex-row items-center gap-3">
+          <div className="flex-1 w-full flex items-center gap-3 bg-[#0d1015] border border-[#232936] px-4 py-2.5 rounded-lg focus-within:border-[#C5A059] transition-colors">
+            <span className="text-lg">🔍</span>
+            <input 
+              type="text" 
+              value={searchQuery} 
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ابحث باسم الطالب أو الأسرة..." 
+              className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
+            />
+          </div>
+          <div className="flex flex-col sm:flex-row gap-3 w-full lg:w-auto">
+            <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1 sm:w-32">
+              <option value="all">كل الحالات</option>
+              <option value="pending">⏳ في الانتظار</option>
+              <option value="success">✅ اشترك</option>
+              <option value="failed">❌ فشل</option>
+            </select>
+            <select value={filterTeacher} onChange={(e) => setFilterTeacher(e.target.value)} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1 sm:w-40">
+              <option value="all">👨‍🏫 كل المعلمين</option>
+              {teachers.map(t => <option key={t.id} value={t.id}>{t.full_name}</option>)}
+            </select>
+            <input type="date" value={filterDate} onChange={(e) => setFilterDate(e.target.value)} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1 sm:w-36" />
+          </div>
         </div>
       </div>
 
@@ -783,7 +798,7 @@ export default function Trials() {
           </table>
           {paginatedTrials.length === 0 && (
             <div className="p-8 text-center text-gray-500 font-bold text-sm">
-              لا توجد بيانات مطابقة للبحث أو الفلتر.
+              لا توجد ترايلات مطابقة للبحث أو الفلتر المختار.
             </div>
           )}
         </div>
@@ -856,7 +871,7 @@ export default function Trials() {
                   type="text"
                   value={editTeacherSearch}
                   onChange={(e) => {
-                    setEditTeacherSearch(e.target.value);
+                    setTeacherSearch(e.target.value);
                     setEditTeacherId('');
                     setIsEditTeacherDropdownOpen(true);
                   }}
