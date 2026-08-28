@@ -11,7 +11,6 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
 );
 
-// أيقونات احترافية
 const MenuIcon = () => (
   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
 );
@@ -29,7 +28,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [isMaster, setIsMaster] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   
-  // حالات الإشعارات والرادار الذكي
   const [todayTrials, setTodayTrials] = useState<any[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
@@ -38,17 +36,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     requestNotificationPermission();
   }, [pathname]);
 
-  // طلب إذن الإشعارات الخارجية من المتصفح
   const requestNotificationPermission = async () => {
     if ('Notification' in window && Notification.permission !== 'granted' && Notification.permission !== 'denied') {
       await Notification.requestPermission();
     }
   };
 
-  // رادار يعمل في الخلفية للقبض على الترايلات التي اقترب موعدها بتوقيت مصر
   useEffect(() => {
     fetchTodayAlerts();
-    // تحديث الرادار كل دقيقة
     const interval = setInterval(() => {
       fetchTodayAlerts();
     }, 60 * 1000);
@@ -56,13 +51,31 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // دالة ذكية تجلب تاريخ اليوم بتوقيت القاهرة حصراً لتجنب أخطاء المناطق الزمنية
+  const getCairoDateStr = () => {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Africa/Cairo',
+      year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(new Date());
+    const yyyy = parts.find(p => p.type === 'year')?.value;
+    const mm = parts.find(p => p.type === 'month')?.value;
+    const dd = parts.find(p => p.type === 'day')?.value;
+    return `${yyyy}-${mm}-${dd}`;
+  };
+
+  // دالة ذكية تحسب الدقائق الحالية بتوقيت القاهرة حصراً
+  const getCairoTimeMins = () => {
+    const timeStr = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Africa/Cairo',
+      hour: 'numeric', minute: 'numeric', hour12: false
+    }).format(new Date());
+    const [cHour, cMin] = timeStr.split(':').map(Number);
+    const hourNormalized = cHour === 24 ? 0 : cHour;
+    return hourNormalized * 60 + cMin;
+  };
+
   const fetchTodayAlerts = async () => {
-    // 👈 استخراج تاريخ اليوم بدقة بناءً على توقيت القاهرة فقط
-    const currentCairoDate = new Date(new Date().toLocaleString("en-US", { timeZone: "Africa/Cairo" }));
-    const yyyy = currentCairoDate.getFullYear();
-    const mm = String(currentCairoDate.getMonth() + 1).padStart(2, '0');
-    const dd = String(currentCairoDate.getDate()).padStart(2, '0');
-    const todayStr = `${yyyy}-${mm}-${dd}`;
+    const todayStr = getCairoDateStr();
 
     const { data } = await supabase
       .from('trials')
@@ -77,27 +90,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   };
 
-  // 👈 نظام إنذار الـ 15 دقيقة (يعتمد كلياً على توقيت مصر)
   const checkAlarms = (trials: any[]) => {
     const notified = JSON.parse(localStorage.getItem('notified_trials_ids') || '[]');
     const newNotified = [...notified];
     let hasNewNotification = false;
 
-    // استخراج التوقيت الحالي في القاهرة بالدقائق
-    const currentCairoDate = new Date(new Date().toLocaleString("en-US", { timeZone: "Africa/Cairo" }));
-    const currentTotalMins = currentCairoDate.getHours() * 60 + currentCairoDate.getMinutes();
+    const currentTotalMins = getCairoTimeMins();
 
     trials.forEach(trial => {
       if (!trial.local_time || notified.includes(trial.id)) return;
 
-      // تحويل وقت الترايل (24H) إلى دقائق
       const [tHour, tMin] = trial.local_time.split(':').map(Number);
       const trialTotalMins = tHour * 60 + tMin;
 
-      // حساب الفرق
       const diffMins = trialTotalMins - currentTotalMins;
 
-      // إذا كان الترايل سيبدأ خلال 15 دقيقة أو أقل
+      // التنبيه يطلق قبل 15 دقيقة بالضبط
       if (diffMins > 0 && diffMins <= 15) {
         if ('Notification' in window && Notification.permission === 'granted') {
           new Notification('اقتراب موعد حصة تجريبية 🔔', {
@@ -116,7 +124,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   };
 
-  // 👈 تحويل الوقت داخل الجرس ليظهر بـ AM/PM بدلاً من 24H
   const formatToAMPM = (time24: string) => {
     if (!time24) return '';
     const [hourString, minute] = time24.split(':');
@@ -151,6 +158,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { name: 'إدارة المعلمين', href: '/dashboard/teachers', icon: '👨‍🏫' },
     { name: 'الحصص التجريبية', href: '/dashboard/trials', icon: '📝' },
     { name: 'الجدول والمراسلة', href: '/dashboard/schedule', icon: '🗓️' },
+    { name: 'التحليلات والأداء', href: '/dashboard/analytics', icon: '📊' },
   ];
 
   return (
@@ -166,7 +174,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       <div className="min-h-screen bg-[#12151c] font-cairo text-white flex overflow-hidden" dir="rtl">
         
-        {/* القائمة الجانبية (للكمبيوتر) */}
         <aside className="w-64 bg-[#161a22] border-l border-[#232936] hidden md:flex flex-col justify-between shrink-0 h-screen z-20">
           <div>
             <div className="p-6 border-b border-[#232936] flex items-center gap-3">
@@ -195,7 +202,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </aside>
 
-        {/* منطقة المحتوى */}
         <div className="flex-1 flex flex-col h-screen overflow-hidden relative">
           
           <header className="bg-[#161a22] border-b border-[#232936] px-4 md:px-6 py-4 flex justify-between items-center shrink-0 z-30 shadow-sm relative">
@@ -211,7 +217,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 {currentUser}
               </span>
               
-              {/* 🔔 جرس الإشعارات التفاعلي */}
               <div className="relative">
                 <button 
                   onClick={() => setIsNotificationsOpen(!isNotificationsOpen)} 
@@ -225,7 +230,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   )}
                 </button>
 
-                {/* قائمة الإشعارات المنسدلة */}
                 {isNotificationsOpen && (
                   <>
                     <div className="fixed inset-0 z-40" onClick={() => setIsNotificationsOpen(false)}></div>
