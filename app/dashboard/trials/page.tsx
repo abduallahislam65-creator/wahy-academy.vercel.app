@@ -18,11 +18,9 @@ export default function Trials() {
   const [showTrash, setShowTrash] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // 👈 حالات العمليات الجماعية (Bulk Actions)
   const [selectedTrials, setSelectedTrials] = useState<string[]>([]);
   const [bulkLoading, setBulkLoading] = useState(false);
 
-  // حالات الفورم والذاكرة
   const [rawMessage, setRawMessage] = useState('');
   const [studentInfo, setStudentInfo] = useState(''); 
   const [subjects, setSubjects] = useState(''); 
@@ -37,12 +35,10 @@ export default function Trials() {
   const [generatedMessages, setGeneratedMessages] = useState<any>(null);
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
 
-  // حالات Combobox للبحث عن معلم في الفورم الرئيسي
   const [teacherSearch, setTeacherSearch] = useState('');
   const [isTeacherDropdownOpen, setIsTeacherDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // حالات الاشتراك
   const [subscribingTrial, setSubscribingTrial] = useState<any>(null);
   const [sessionsCount, setSessionsCount] = useState('');
   const [sessionDuration, setSessionDuration] = useState('30');
@@ -50,7 +46,6 @@ export default function Trials() {
   const [subscriptionDate, setSubscriptionDate] = useState(new Date().toISOString().split('T')[0]);
   const [accountMessage, setAccountMessage] = useState('');
 
-  // حالات التعديل (Modal)
   const [editingTrial, setEditingTrial] = useState<any | null>(null);
   const [editStudentInfo, setEditStudentInfo] = useState('');
   const [editSubjects, setEditSubjects] = useState('');
@@ -59,7 +54,6 @@ export default function Trials() {
   const [editTrialDate, setEditTrialDate] = useState('');
   const [editLoading, setEditLoading] = useState(false);
   
-  // حالات Combobox للبحث عن معلم في فورم التعديل
   const [editTeacherSearch, setEditTeacherSearch] = useState('');
   const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
   const editDropdownRef = useRef<HTMLDivElement>(null);
@@ -69,7 +63,6 @@ export default function Trials() {
     setTimeout(() => setToast({ msg: '', type: null }), 3000);
   };
 
-  // إغلاق القوائم المنسدلة عند النقر خارجها
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
@@ -88,7 +81,6 @@ export default function Trials() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
 
-  // 👈 مسح التحديد الجماعي عند البحث أو تغيير سلة المحذوفات
   useEffect(() => {
     setSelectedTrials([]);
   }, [showTrash, searchQuery]);
@@ -185,9 +177,6 @@ export default function Trials() {
     return teachers.filter(t => t.full_name.toLowerCase().includes(editTeacherSearch.toLowerCase()));
   }, [teachers, editTeacherSearch]);
 
-  // ==========================================
-  // 👈 دوال العمليات الجماعية للترايلات
-  // ==========================================
   const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.checked) {
       setSelectedTrials(filteredTrials.map(t => t.id));
@@ -239,7 +228,6 @@ export default function Trials() {
     }
     setBulkLoading(false);
   };
-  // ==========================================
 
   const parseSafeString = (val: any) => {
     if (!val) return '';
@@ -405,17 +393,26 @@ export default function Trials() {
     e.preventDefault();
     if (!sessionsCount || !hourlyRate) return showToast('يرجى إكمال التفاصيل المالية', 'error');
     
-    const { data: newStudent, error: studentError } = await supabase.from('students').insert([{
+    // 👈 التعديل السحري هنا: دمج student_name و family_name في التسجيل
+    const { data: insertedStudents, error: studentError } = await supabase.from('students').insert([{
       supervisor_id: currentUserId, 
-      full_name: subscribingTrial.student_name,
-      subjects: subscribingTrial.subjects,
+      student_name: subscribingTrial.student_name || 'بدون اسم',
+      family_name: subscribingTrial.student_name || 'بدون اسم',
+      age: '',
+      subjects: subscribingTrial.subjects || '',
       teacher_id: subscribingTrial.teacher_id,
-      family_group_link: subscribingTrial.family_group_link,
+      family_group_link: subscribingTrial.family_group_link || '',
+      subscription_date: subscriptionDate,
       status: 'active',
       is_deleted: false
-    }]).select().single();
+    }]).select();
 
-    if(studentError) return showToast('حدث خطأ أثناء إنشاء ملف الطالب', 'error');
+    if(studentError || !insertedStudents || insertedStudents.length === 0) {
+      console.error(studentError);
+      return showToast('حدث خطأ أثناء إنشاء ملف الطالب', 'error');
+    }
+
+    const newStudent = insertedStudents[0];
 
     await supabase.from('trials').update({ 
       status: 'success',
@@ -467,7 +464,6 @@ export default function Trials() {
         </div>
       )}
 
-      {/* 👈 الشريط العائم للعمليات الجماعية للترايلات */}
       {selectedTrials.length > 0 && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-[#161a22] border border-[#C5A059] shadow-[0_10px_40px_rgba(0,0,0,0.6)] rounded-2xl px-4 py-3 flex items-center justify-between sm:justify-center gap-3 sm:gap-6 w-[95%] sm:w-auto overflow-x-auto whitespace-nowrap">
           <span className="bg-[#C5A059] text-[#12151c] font-bold px-3 py-1.5 rounded-lg text-sm">
@@ -489,7 +485,6 @@ export default function Trials() {
         </div>
       )}
 
-      {/* شريط العنوان وزر سلة المحذوفات */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-200">
@@ -513,7 +508,6 @@ export default function Trials() {
 
       {!showTrash && (
         <>
-          {/* المحلل الذكي */}
           <div className="bg-gradient-to-r from-[#161a22] to-[#1b212b] border border-blue-900/50 rounded-xl p-4 sm:p-6 shadow-[0_0_15px_rgba(59,130,246,0.1)] relative overflow-hidden">
             <div className="absolute top-0 right-0 w-1.5 h-full bg-blue-500"></div>
             <h2 className="text-base sm:text-lg font-bold text-blue-400 mb-3 flex items-center gap-2">🤖 المحلل الذكي (Groq Systems)</h2>
@@ -529,7 +523,6 @@ export default function Trials() {
             </div>
           </div>
 
-          {/* الفورم */}
           <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg">
             <h2 className="text-base sm:text-lg font-bold text-white mb-4 flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-[#C5A059]"></span> بيانات الترايل (الحفظ التلقائي يعمل 💾)
@@ -615,7 +608,6 @@ export default function Trials() {
         </>
       )}
 
-      {/* الأتمتة والرسائل */}
       {generatedMessages && !showTrash && (
         <div className="bg-[#1b212b] border border-emerald-900/50 rounded-xl p-4 sm:p-6 shadow-xl">
           <h2 className="text-base sm:text-lg font-bold text-emerald-400 mb-4 border-b border-emerald-900/30 pb-2">
@@ -640,7 +632,6 @@ export default function Trials() {
         </div>
       )}
 
-      {/* شريط البحث عن الترايلات */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 shadow-lg flex items-center gap-3">
         <span className="text-xl">🔍</span>
         <input 
@@ -652,7 +643,6 @@ export default function Trials() {
         />
       </div>
 
-      {/* جدول الترايلات */}
       <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl shadow-lg overflow-hidden">
         <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
           <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5]">
@@ -663,7 +653,6 @@ export default function Trials() {
           <table className="w-full text-right min-w-[750px] text-xs sm:text-sm">
             <thead className="bg-[#0d1015] text-[#6B7A90]">
               <tr>
-                {/* 👈 عمود تحديد الكل */}
                 <th className="p-4 w-12 text-center">
                   <input 
                     type="checkbox" 
@@ -684,7 +673,6 @@ export default function Trials() {
                 const overdue = trial.status === 'pending' && isOverdue(trial.trial_date) && !showTrash;
                 return (
                   <tr key={trial.id} className={`hover:bg-[#1b212b]/50 ${selectedTrials.includes(trial.id) ? 'bg-[#C5A059]/10' : ''}`}>
-                    {/* 👈 تحديد الترايل المفرد */}
                     <td className="p-4 text-center">
                       <input 
                         type="checkbox" 
@@ -742,7 +730,6 @@ export default function Trials() {
         </div>
       </div>
 
-      {/* مودال التعديل (Edit Trial) */}
       {editingTrial && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto">
@@ -841,7 +828,6 @@ export default function Trials() {
         </div>
       )}
 
-      {/* مودال تأكيد الاشتراك */}
       {subscribingTrial && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.3)]">
