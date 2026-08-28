@@ -29,30 +29,39 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [isMaster, setIsMaster] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   
-  // 👈 حالات الإشعارات والرادار الذكي
+  // حالات الإشعارات والرادار الذكي
   const [todayTrials, setTodayTrials] = useState<any[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
   useEffect(() => {
     checkUser();
+    requestNotificationPermission();
   }, [pathname]);
 
-  // 👈 رادار يعمل في الخلفية لجلب إشعارات اليوم
+  // طلب إذن الإشعارات الخارجية من المتصفح
+  const requestNotificationPermission = async () => {
+    if ('Notification' in window && Notification.permission !== 'granted' && Notification.permission !== 'denied') {
+      await Notification.requestPermission();
+    }
+  };
+
+  // رادار يعمل في الخلفية للقبض على الترايلات التي اقترب موعدها بتوقيت مصر
   useEffect(() => {
     fetchTodayAlerts();
-    // تحديث الرادار كل 5 دقائق لضمان جلب أي ترايل جديد
+    // تحديث الرادار كل دقيقة
     const interval = setInterval(() => {
       fetchTodayAlerts();
-    }, 5 * 60 * 1000);
+    }, 60 * 1000);
     return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchTodayAlerts = async () => {
-    // الحصول على تاريخ اليوم بصيغة YYYY-MM-DD
-    const today = new Date();
-    const yyyy = today.getFullYear();
-    const mm = String(today.getMonth() + 1).padStart(2, '0');
-    const dd = String(today.getDate()).padStart(2, '0');
+    // 👈 استخراج تاريخ اليوم بدقة بناءً على توقيت القاهرة فقط
+    const currentCairoDate = new Date(new Date().toLocaleString("en-US", { timeZone: "Africa/Cairo" }));
+    const yyyy = currentCairoDate.getFullYear();
+    const mm = String(currentCairoDate.getMonth() + 1).padStart(2, '0');
+    const dd = String(currentCairoDate.getDate()).padStart(2, '0');
     const todayStr = `${yyyy}-${mm}-${dd}`;
 
     const { data } = await supabase
@@ -62,7 +71,60 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       .eq('status', 'pending')
       .eq('is_deleted', false);
       
-    if (data) setTodayTrials(data);
+    if (data) {
+      setTodayTrials(data);
+      checkAlarms(data);
+    }
+  };
+
+  // 👈 نظام إنذار الـ 15 دقيقة (يعتمد كلياً على توقيت مصر)
+  const checkAlarms = (trials: any[]) => {
+    const notified = JSON.parse(localStorage.getItem('notified_trials_ids') || '[]');
+    const newNotified = [...notified];
+    let hasNewNotification = false;
+
+    // استخراج التوقيت الحالي في القاهرة بالدقائق
+    const currentCairoDate = new Date(new Date().toLocaleString("en-US", { timeZone: "Africa/Cairo" }));
+    const currentTotalMins = currentCairoDate.getHours() * 60 + currentCairoDate.getMinutes();
+
+    trials.forEach(trial => {
+      if (!trial.local_time || notified.includes(trial.id)) return;
+
+      // تحويل وقت الترايل (24H) إلى دقائق
+      const [tHour, tMin] = trial.local_time.split(':').map(Number);
+      const trialTotalMins = tHour * 60 + tMin;
+
+      // حساب الفرق
+      const diffMins = trialTotalMins - currentTotalMins;
+
+      // إذا كان الترايل سيبدأ خلال 15 دقيقة أو أقل
+      if (diffMins > 0 && diffMins <= 15) {
+        if ('Notification' in window && Notification.permission === 'granted') {
+          new Notification('اقتراب موعد حصة تجريبية 🔔', {
+            body: `ترايل الطالب ${trial.student_name} مع ${trial.teachers?.full_name || 'غير محدد'} سيبدأ خلال ${diffMins} دقيقة!`,
+            icon: '/Logo.png',
+            dir: 'rtl'
+          });
+        }
+        newNotified.push(trial.id);
+        hasNewNotification = true;
+      }
+    });
+
+    if (hasNewNotification) {
+      localStorage.setItem('notified_trials_ids', JSON.stringify(newNotified));
+    }
+  };
+
+  // 👈 تحويل الوقت داخل الجرس ليظهر بـ AM/PM بدلاً من 24H
+  const formatToAMPM = (time24: string) => {
+    if (!time24) return '';
+    const [hourString, minute] = time24.split(':');
+    let hour = parseInt(hourString, 10);
+    const ampm = hour >= 12 ? 'PM' : 'AM';
+    hour = hour % 12;
+    hour = hour ? hour : 12; 
+    return `${hour}:${minute} ${ampm}`;
   };
 
   const checkUser = async () => {
@@ -163,7 +225,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   )}
                 </button>
 
-                {/* 👈 قائمة الإشعارات المنسدلة */}
+                {/* قائمة الإشعارات المنسدلة */}
                 {isNotificationsOpen && (
                   <>
                     <div className="fixed inset-0 z-40" onClick={() => setIsNotificationsOpen(false)}></div>
@@ -182,6 +244,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                               </div>
                               <div className="text-xs text-gray-400 mr-4">
                                 المعلم: <span className="text-[#C5A059]">{trial.teachers?.full_name || 'غير محدد'}</span>
+                                <br/>
+                                الموعد: {formatToAMPM(trial.local_time)}
                               </div>
                             </Link>
                           ))
