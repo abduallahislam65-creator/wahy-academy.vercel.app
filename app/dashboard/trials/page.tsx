@@ -1,7 +1,7 @@
 // المسار: app/dashboard/trials/page.tsx
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
 const supabase = createClient(
@@ -15,7 +15,8 @@ export default function Trials() {
   const [globalSettings, setGlobalSettings] = useState<any>(null);
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
   const [currentUserId, setCurrentUserId] = useState<string>(''); 
-  const [showTrash, setShowTrash] = useState(false); // 👈 حالة سلة المحذوفات
+  const [showTrash, setShowTrash] = useState(false);
+  const [searchQuery, setSearchQuery] = useState(''); // 👈 حالة بحث الترايلات
 
   // حالات الفورم والذاكرة
   const [rawMessage, setRawMessage] = useState('');
@@ -31,6 +32,11 @@ export default function Trials() {
   const [loading, setLoading] = useState(false);
   const [generatedMessages, setGeneratedMessages] = useState<any>(null);
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
+
+  // 👈 حالات Combobox للبحث عن معلم في الفورم الرئيسي
+  const [teacherSearch, setTeacherSearch] = useState('');
+  const [isTeacherDropdownOpen, setIsTeacherDropdownOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
   // حالات الاشتراك
   const [subscribingTrial, setSubscribingTrial] = useState<any>(null);
@@ -48,13 +54,31 @@ export default function Trials() {
   const [editFamilyGroupLink, setEditFamilyGroupLink] = useState('');
   const [editTrialDate, setEditTrialDate] = useState('');
   const [editLoading, setEditLoading] = useState(false);
+  
+  // 👈 حالات Combobox للبحث عن معلم في فورم التعديل
+  const [editTeacherSearch, setEditTeacherSearch] = useState('');
+  const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
+  const editDropdownRef = useRef<HTMLDivElement>(null);
 
   const showToast = (msg: string, type: 'success' | 'error') => {
     setToast({ msg, type });
     setTimeout(() => setToast({ msg: '', type: null }), 3000);
   };
 
-  // جلب البيانات يعتمد على حالة سلة المحذوفات
+  // إغلاق القوائم المنسدلة عند النقر خارجها
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setIsTeacherDropdownOpen(false);
+      }
+      if (editDropdownRef.current && !editDropdownRef.current.contains(event.target as Node)) {
+        setIsEditTeacherDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
   useEffect(() => {
     fetchInitialData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -82,6 +106,13 @@ export default function Trials() {
     const draft = { rawMessage, studentInfo, subjects, trialDay, trialDate, studentTime, localTime, teacherId, familyGroupLink };
     localStorage.setItem('wahy_trial_draft', JSON.stringify(draft));
   }, [rawMessage, studentInfo, subjects, trialDay, trialDate, studentTime, localTime, teacherId, familyGroupLink]);
+
+  useEffect(() => {
+    if (teacherId && teachers.length > 0) {
+      const selected = teachers.find(t => t.id === teacherId);
+      if (selected) setTeacherSearch(selected.full_name);
+    }
+  }, [teacherId, teachers]);
 
   useEffect(() => {
     if (!trialDay) return;
@@ -112,7 +143,8 @@ export default function Trials() {
       const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
       if (profile) setCurrentUser(profile.full_name || 'موظف');
     }
-    const { data: tData } = await supabase.from('teachers').select('*').eq('is_active', true).eq('is_deleted', false);
+    // جلب المعلمين مع حقل gender الجديد
+    const { data: tData } = await supabase.from('teachers').select('id, full_name, gender, zoom_link, whatsapp_group_link').eq('is_active', true).eq('is_deleted', false);
     if (tData) setTeachers(tData);
 
     const { data: gData } = await supabase.from('global_settings').select('*').eq('id', 1).single();
@@ -124,11 +156,29 @@ export default function Trials() {
   const fetchTrials = async () => {
     const { data } = await supabase
       .from('trials')
-      .select('*, teachers(full_name, zoom_link, whatsapp_group_link)')
+      .select('*, teachers(full_name, gender, zoom_link, whatsapp_group_link)') // 👈 جلب جنس المعلم المرتبط
       .eq('is_deleted', showTrash)
       .order('created_at', { ascending: false });
     if (data) setTrials(data);
   };
+
+  // 👈 فلترة الترايلات للبحث الفوري
+  const filteredTrials = useMemo(() => {
+    if (!searchQuery) return trials;
+    return trials.filter(t => t.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
+  }, [trials, searchQuery]);
+
+  // فلترة المعلمين لـ Combobox الرئيسي
+  const filteredTeachersCombobox = useMemo(() => {
+    if (!teacherSearch) return teachers;
+    return teachers.filter(t => t.full_name.toLowerCase().includes(teacherSearch.toLowerCase()));
+  }, [teachers, teacherSearch]);
+
+  // فلترة المعلمين لـ Combobox التعديل
+  const filteredEditTeachersCombobox = useMemo(() => {
+    if (!editTeacherSearch) return teachers;
+    return teachers.filter(t => t.full_name.toLowerCase().includes(editTeacherSearch.toLowerCase()));
+  }, [teachers, editTeacherSearch]);
 
   const parseSafeString = (val: any) => {
     if (!val) return '';
@@ -142,10 +192,13 @@ export default function Trials() {
     if (!rawMessage) return showToast("يرجى لصق رسالة الترايل أولاً!", "error");
     setLoading(true);
     try {
+      // 👈 توجيه ذكي للمحلل للتعرف على توقيتات أمريكا (EST, CST, PST, MST)
+      const enhancedPrompt = `استخرج البيانات من الرسالة. ملاحظة: توقيت الطالب عادة يكون (EST, CST, PST, MST).\nالرسالة: ${rawMessage}`;
+      
       const response = await fetch("/api/parse", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rawMessage })
+        body: JSON.stringify({ rawMessage: enhancedPrompt })
       });
       
       const parsed = await response.json();
@@ -160,7 +213,10 @@ export default function Trials() {
       if (parsed.teacherName) {
         const safeTeacherName = parseSafeString(parsed.teacherName);
         const matched = teachers.find(t => t.full_name.includes(safeTeacherName) || safeTeacherName.includes(t.full_name.split(' ')[0]));
-        if (matched) setTeacherId(matched.id);
+        if (matched) {
+          setTeacherId(matched.id);
+          setTeacherSearch(matched.full_name);
+        }
       }
 
       showToast("🤖 تمت القراءة والتفريغ بنجاح!", "success");
@@ -198,13 +254,17 @@ export default function Trials() {
       };
 
       const zoomLink = selectedTeacher?.zoom_link || '[يرجى إضافة رابط زووم للمعلم]';
+      // 👈 استخدام Mr. / Ms. بناءً على جنس المعلم في رسالة العائلة فقط
+      const titleEn = selectedTeacher?.gender === 'female' ? 'Ms.' : 'Mr.';
+
       const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${studentInfo}\nالمادة: ${subjects}\nيوم الحصة: ${trialDay}\nالموعد بتوقيت الطالب: ${studentTime}\nالموعد بتوقيتنا: ${localTime}\nبالتوفيق!`;
-      const familyMsg = `You have been scheduled with teacher ${selectedTeacher?.full_name}, and your session is ${translateDay(trialDay)}, in shaa Allah, at ${studentTime} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n${zoomLink}`;
+      
+      const familyMsg = `You have been scheduled with teacher ${titleEn} ${selectedTeacher?.full_name}, and your session is ${translateDay(trialDay)}, in shaa Allah, at ${studentTime} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n${zoomLink}`;
       
       setGeneratedMessages({ teacherMsg, familyMsg, teacherWhatsApp: selectedTeacher?.whatsapp_group_link, familyWhatsApp: familyGroupLink });
       
       localStorage.removeItem('wahy_trial_draft');
-      setRawMessage(''); setStudentInfo(''); setSubjects(''); setFamilyGroupLink('');
+      setRawMessage(''); setStudentInfo(''); setSubjects(''); setFamilyGroupLink(''); setTeacherSearch(''); setTeacherId('');
       showToast('تم حجز الترايل بنجاح!', 'success');
       fetchTrials();
     } else {
@@ -223,7 +283,6 @@ export default function Trials() {
     }
   };
 
-  // فتح مودال التعديل للترايلات
   const openEditModal = (trial: any) => {
     setEditingTrial(trial);
     setEditStudentInfo(trial.student_name || '');
@@ -231,6 +290,14 @@ export default function Trials() {
     setEditTeacherId(trial.teacher_id || '');
     setEditFamilyGroupLink(trial.family_group_link || '');
     setEditTrialDate(trial.trial_date || '');
+    
+    // ضبط بحث المعلم في التعديل
+    if (trial.teacher_id) {
+      const selected = teachers.find(t => t.id === trial.teacher_id);
+      if (selected) setEditTeacherSearch(selected.full_name);
+    } else {
+      setEditTeacherSearch('');
+    }
   };
 
   const handleUpdateTrial = async (e: React.FormEvent) => {
@@ -259,7 +326,6 @@ export default function Trials() {
     setEditLoading(false);
   };
 
-  // الحذف الناعم (نقل لسلة المحذوفات)
   const handleToggleDelete = async (trialId: string, currentDeletedState: boolean) => {
     const actionText = currentDeletedState ? 'استرجاع' : 'نقل للسلة';
     if (!confirm(`هل أنت متأكد من ${actionText}؟`)) return;
@@ -302,7 +368,9 @@ export default function Trials() {
       subscription_date: subscriptionDate
     }).eq('id', subscribingTrial.id);
     
-    const msg = `🍀 اسم الأسرة:  ${subscribingTrial.student_name}\n🍀 اسم المعلم : ${subscribingTrial.teachers?.full_name}\n🍀 عدد الحصص :  ${sessionsCount}(شهري)\n🍀 مدة كل حصة : ${sessionDuration} دقيقة\n🍀 سعر الساعه : ${hourlyRate}\n🍀  تاريخ الاشتراك : ${new Date(subscriptionDate).toLocaleDateString('en-GB')}`;
+    // استخدام لقب المعلم العربي في رسالة الحسابات
+    const titleAr = subscribingTrial.teachers?.gender === 'female' ? 'أستاذة' : 'أستاذ';
+    const msg = `🍀 اسم الأسرة:  ${subscribingTrial.student_name}\n🍀 المعلم: ${titleAr} ${subscribingTrial.teachers?.full_name}\n🍀 عدد الحصص: ${sessionsCount} (شهري)\n🍀 مدة كل حصة: ${sessionDuration} دقيقة\n🍀 سعر الساعه: ${hourlyRate}\n🍀 تاريخ الاشتراك: ${new Date(subscriptionDate).toLocaleDateString('en-GB')}`;
     
     setAccountMessage(msg);
     setSubscribingTrial(null);
@@ -364,7 +432,6 @@ export default function Trials() {
         </button>
       </div>
 
-      {/* المحلل الذكي والفورم يظهران فقط في القائمة الأساسية */}
       {!showTrash && (
         <>
           {/* المحلل الذكي */}
@@ -397,12 +464,43 @@ export default function Trials() {
                 <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المادة المطلوبة</label>
                 <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
               </div>
-              <div className="col-span-1">
+              
+              {/* 👈 البحث الذكي عن المعلم (Combobox) */}
+              <div className="col-span-1 relative" ref={dropdownRef}>
                 <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم</label>
-                <select value={teacherId} onChange={(e) => setTeacherId(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm appearance-none focus:border-[#C5A059]" required>
-                  <option value="" disabled>اختر المعلم...</option>
-                  {teachers.map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
-                </select>
+                <input
+                  type="text"
+                  value={teacherSearch}
+                  onChange={(e) => {
+                    setTeacherSearch(e.target.value);
+                    setTeacherId('');
+                    setIsTeacherDropdownOpen(true);
+                  }}
+                  onFocus={() => setIsTeacherDropdownOpen(true)}
+                  placeholder="ابحث عن معلم..."
+                  className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
+                  required
+                />
+                {isTeacherDropdownOpen && filteredTeachersCombobox.length > 0 && (
+                  <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
+                    {filteredTeachersCombobox.map((t) => (
+                      <li
+                        key={t.id}
+                        onClick={() => {
+                          setTeacherId(t.id);
+                          setTeacherSearch(t.full_name);
+                          setIsTeacherDropdownOpen(false);
+                        }}
+                        className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center gap-2"
+                      >
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                          {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                        </span>
+                        {t.full_name}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
               
               <div className="col-span-1 md:col-span-2">
@@ -464,11 +562,23 @@ export default function Trials() {
         </div>
       )}
 
+      {/* 👈 شريط البحث عن الترايلات */}
+      <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 shadow-lg flex items-center gap-3">
+        <span className="text-xl">🔍</span>
+        <input 
+          type="text" 
+          value={searchQuery} 
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="ابحث عن ترايل باسم الطالب..." 
+          className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
+        />
+      </div>
+
       {/* جدول الترايلات */}
       <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl shadow-lg overflow-hidden">
         <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
           <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5]">
-            {showTrash ? 'الترايلات المحذوفة' : 'سجل الترايلات الحديثة'} ({trials.length})
+            {showTrash ? 'الترايلات المحذوفة' : 'سجل الترايلات الحديثة'} ({filteredTrials.length})
           </h3>
         </div>
         <div className="overflow-x-auto">
@@ -483,7 +593,8 @@ export default function Trials() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#232936]">
-              {trials.map((trial) => {
+              {/* 👈 استخدام المصفوفة المفلترة */}
+              {filteredTrials.map((trial) => {
                 const overdue = trial.status === 'pending' && isOverdue(trial.trial_date) && !showTrash;
                 return (
                   <tr key={trial.id} className="hover:bg-[#1b212b]/50">
@@ -491,7 +602,13 @@ export default function Trials() {
                       <div className="font-bold text-white whitespace-nowrap">{trial.student_name}</div>
                       <div className="text-[10px] sm:text-xs text-gray-500 mt-1 whitespace-nowrap">بواسطة: {trial.created_by_user || 'غير معروف'}</div>
                     </td>
-                    <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap">{trial.teachers?.full_name}</td>
+                    <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap flex items-center gap-1">
+                      {/* 👈 وسام المعلم في الجدول */}
+                      <span className={`text-[9px] px-1.5 py-0.5 rounded ${trial.teachers?.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                        {trial.teachers?.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                      </span>
+                      {trial.teachers?.full_name}
+                    </td>
                     <td className={`p-4 font-semibold whitespace-nowrap ${overdue ? 'text-red-400' : 'text-gray-300'}`}>
                       {trial.trial_date}
                       {overdue && <span className="text-[10px] sm:text-xs block">⚠️ متأخر</span>}
@@ -523,9 +640,9 @@ export default function Trials() {
               })}
             </tbody>
           </table>
-          {trials.length === 0 && (
+          {filteredTrials.length === 0 && (
             <div className="p-8 text-center text-gray-500 font-bold text-sm">
-              {showTrash ? 'سلة المحذوفات فارغة.' : 'لا يوجد ترايلات حالياً.'}
+              {searchQuery ? 'لا توجد نتائج مطابقة للبحث.' : (showTrash ? 'سلة المحذوفات فارغة.' : 'لا يوجد ترايلات حالياً.')}
             </div>
           )}
         </div>
@@ -569,18 +686,45 @@ export default function Trials() {
                   />
                 </div>
               </div>
-              <div>
+              
+              {/* 👈 البحث الذكي عن المعلم في التعديل */}
+              <div className="relative" ref={editDropdownRef}>
                 <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تغيير المعلم</label>
-                <select 
-                  value={editTeacherId} 
-                  onChange={(e) => setEditTeacherId(e.target.value)} 
-                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm appearance-none focus:outline-none focus:border-[#C5A059]" 
+                <input
+                  type="text"
+                  value={editTeacherSearch}
+                  onChange={(e) => {
+                    setEditTeacherSearch(e.target.value);
+                    setEditTeacherId('');
+                    setIsEditTeacherDropdownOpen(true);
+                  }}
+                  onFocus={() => setIsEditTeacherDropdownOpen(true)}
+                  placeholder="ابحث عن معلم..."
+                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
                   required
-                >
-                  <option value="" disabled>اختر المعلم...</option>
-                  {teachers.map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
-                </select>
+                />
+                {isEditTeacherDropdownOpen && filteredEditTeachersCombobox.length > 0 && (
+                  <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
+                    {filteredEditTeachersCombobox.map((t) => (
+                      <li
+                        key={t.id}
+                        onClick={() => {
+                          setEditTeacherId(t.id);
+                          setEditTeacherSearch(t.full_name);
+                          setIsEditTeacherDropdownOpen(false);
+                        }}
+                        className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center gap-2"
+                      >
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                          {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                        </span>
+                        {t.full_name}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
+
               <div>
                 <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">جروب WhatsApp</label>
                 <input 
