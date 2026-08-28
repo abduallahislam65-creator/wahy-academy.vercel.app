@@ -75,7 +75,7 @@ export default function Students() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
 
-  // 👈 مسح التحديد الجماعي عند البحث أو تغيير سلة المحذوفات لمنع الأخطاء
+  // مسح التحديد الجماعي عند البحث أو تغيير سلة المحذوفات لمنع الأخطاء
   useEffect(() => {
     setSelectedStudents([]);
   }, [showTrash, searchQuery]);
@@ -127,7 +127,7 @@ export default function Students() {
   }, [teachers, editTeacherSearch]);
 
   // ==========================================
-  // 👈 دوال العمليات الجماعية (Bulk Operations)
+  // دوال العمليات الجماعية (Bulk Operations)
   // ==========================================
   const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.checked) {
@@ -187,23 +187,26 @@ export default function Students() {
     if (!fullName || !teacherId) return showToast('يرجى إدخال اسم الطالب واختيار المعلم', 'error');
     setLoading(true);
 
-    const { error } = await supabase.from('students').insert([{
+    const { data, error } = await supabase.from('students').insert([{
       supervisor_id: currentUserId,
       full_name: fullName,
-      age: age,
-      subjects: subjects,
+      age: age || '', // تمرير قيمة فارغة بدلاً من undefined
+      subjects: subjects || '',
       teacher_id: teacherId,
-      family_group_link: familyGroupLink,
+      family_group_link: familyGroupLink || '',
       status: 'active',
       is_deleted: false
     }]);
 
-    if (!error) {
+    // 🚨 جهاز كشف الأخطاء يعمل هنا
+    if (error) {
+      console.error("Supabase Error:", error);
+      alert(`🚨 رسالة الخطأ من السيرفر:\n\nالرسالة: ${error.message}\nالتفاصيل: ${error.details || 'لا توجد'}\nالكود: ${error.code}`);
+      showToast('حدث خطأ أثناء تسجيل الطالب', 'error');
+    } else {
       showToast('تم تسجيل الطالب بنجاح! 🎉', 'success');
       setFullName(''); setAge(''); setSubjects(''); setTeacherId(''); setTeacherSearch(''); setFamilyGroupLink('');
       fetchStudents();
-    } else {
-      showToast('حدث خطأ أثناء تسجيل الطالب', 'error');
     }
     setLoading(false);
   };
@@ -243,10 +246,10 @@ export default function Students() {
       .from('students')
       .update({
         full_name: editFullName,
-        age: editAge,
-        subjects: editSubjects,
+        age: editAge || '',
+        subjects: editSubjects || '',
         teacher_id: editTeacherId,
-        family_group_link: editFamilyGroupLink
+        family_group_link: editFamilyGroupLink || ''
       })
       .eq('id', editingStudent.id);
 
@@ -295,7 +298,7 @@ export default function Students() {
         </div>
       )}
 
-      {/* 👈 الشريط العائم للعمليات الجماعية (يظهر فقط عند التحديد) */}
+      {/* الشريط العائم للعمليات الجماعية */}
       {selectedStudents.length > 0 && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-[#161a22] border border-[#C5A059] shadow-[0_10px_40px_rgba(0,0,0,0.6)] rounded-2xl px-4 py-3 flex items-center justify-between sm:justify-center gap-3 sm:gap-6 w-[95%] sm:w-auto overflow-x-auto whitespace-nowrap">
           <span className="bg-[#C5A059] text-[#12151c] font-bold px-3 py-1.5 rounded-lg text-sm">
@@ -433,7 +436,6 @@ export default function Students() {
           <table className="w-full text-right min-w-[750px] text-xs sm:text-sm">
             <thead className="bg-[#0d1015] text-[#6B7A90]">
               <tr>
-                {/* 👈 عمود تحديد الكل */}
                 <th className="p-4 w-12 text-center">
                   <input 
                     type="checkbox" 
@@ -452,7 +454,6 @@ export default function Students() {
             <tbody className="divide-y divide-[#232936]">
               {filteredStudents.map((student) => (
                 <tr key={student.id} className={`hover:bg-[#1b212b]/50 ${student.status === 'stopped' ? 'opacity-60 grayscale' : ''} ${selectedStudents.includes(student.id) ? 'bg-[#C5A059]/10' : ''}`}>
-                  {/* 👈 تحديد الطالب المفرد */}
                   <td className="p-4 text-center">
                     <input 
                       type="checkbox" 
