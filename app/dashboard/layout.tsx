@@ -107,31 +107,33 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="flex-1 flex flex-col h-screen overflow-hidden relative">
           
           <header className="bg-[#161a22] border-b border-[#232936] px-4 md:px-6 py-4 flex justify-between items-center shrink-0 z-10 shadow-sm">
+            {/* الجزء الأيمن: زر القائمة للهاتف والعنوان */}
             <div className="flex items-center gap-3">
-              <button onClick={() => router.back()} className="bg-[#1b212b] hover:bg-[#232936] text-[#9BA5B5] hover:text-white px-3 py-1.5 rounded-lg border border-[#232936] transition-colors flex items-center gap-2 text-sm font-bold shadow-sm">
-                <span>🔙</span> <span className="hidden sm:inline">رجوع</span>
+              <button onClick={() => setIsMobileMenuOpen(true)} className="md:hidden flex items-center gap-2 text-sm font-bold bg-[#1b212b] text-gray-300 hover:text-white px-3 py-1.5 rounded-lg border border-[#232936] transition-colors shadow-sm">
+                <MenuIcon /> القائمة
               </button>
               <h1 className="text-base font-bold text-gray-200 hidden sm:block">النظام الإداري المركزي</h1>
             </div>
 
+            {/* الجزء الأيسر: الإشعارات، المستخدم، وزر الرجوع */}
             <div className="flex items-center gap-3 sm:gap-4">
               
-              {/* 🔔 جرس الإشعارات (تجهيز للمرحلة القادمة) */}
+              <span className="text-xs text-[#C5A059] bg-[#C5A059]/10 px-3 py-1.5 rounded-full border border-[#C5A059]/20 font-semibold max-w-[120px] truncate hidden sm:block">
+                {currentUser}
+              </span>
+              
               <button className="relative p-2 text-gray-400 hover:text-white transition-colors bg-[#1b212b] rounded-full border border-[#232936] shadow-sm">
                 <BellIcon />
                 <span className="absolute top-0 right-0 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-[#161a22]"></span>
               </button>
 
-              <span className="text-xs text-[#C5A059] bg-[#C5A059]/10 px-3 py-1.5 rounded-full border border-[#C5A059]/20 font-semibold max-w-[120px] truncate">{currentUser}</span>
-              
-              {/* 🍔 زر القائمة الجديد للهاتف */}
-              <button onClick={() => setIsMobileMenuOpen(true)} className="md:hidden flex items-center gap-2 text-sm font-bold bg-[#1b212b] text-gray-300 hover:text-white px-3 py-1.5 rounded-lg border border-[#232936] transition-colors shadow-sm">
-                <MenuIcon /> القائمة
+              <button onClick={() => router.back()} className="bg-[#1b212b] hover:bg-[#232936] text-[#9BA5B5] hover:text-white px-3 py-1.5 rounded-lg border border-[#232936] transition-colors flex items-center gap-2 text-sm font-bold shadow-sm">
+                <span className="hidden sm:inline">رجوع</span> <span>🔙</span>
               </button>
             </div>
           </header>
 
-          {/* 🌑 غطاء الشاشة الداكن (Overlay) */}
+          {/* غطاء الشاشة الداكن (Overlay) */}
           {isMobileMenuOpen && (
             <div 
               className="md:hidden fixed inset-0 bg-black/60 z-40 backdrop-blur-sm transition-opacity"
@@ -139,7 +141,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             ></div>
           )}
 
-          {/* 📱 القائمة الجانبية الانسيابية (Mobile Drawer) */}
+          {/* القائمة الجانبية الانسيابية للهاتف */}
           <div className={`md:hidden fixed top-0 right-0 h-full w-[260px] bg-[#161a22] z-50 shadow-2xl border-l border-[#232936] transform transition-transform duration-300 ease-in-out ${isMobileMenuOpen ? 'translate-x-0' : 'translate-x-full'} flex flex-col`}>
             <div className="p-5 border-b border-[#232936] flex justify-between items-center bg-[#0d1015]">
               <div className="flex items-center gap-2">
@@ -161,7 +163,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 );
               })}
               
-              {/* 👑 زر إدارة الصلاحيات للمدير في الهاتف */}
               {isMaster && (
                 <Link href="/dashboard/users" onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all mt-4 ${pathname === '/dashboard/users' ? 'bg-red-900/40 text-red-400 border border-red-900' : 'bg-red-900/10 text-red-400 hover:bg-red-900/30 border border-transparent'}`}>
                   <span>👑</span> إدارة الصلاحيات
@@ -170,6 +171,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </nav>
 
             <div className="p-4 border-t border-[#232936] bg-[#0d1015]">
+              <div className="text-xs text-[#C5A059] mb-3 text-center truncate font-bold">{currentUser}</div>
               <button onClick={handleLogout} className="w-full bg-red-600/10 hover:bg-red-600/20 text-red-400 border border-red-600/30 font-bold px-4 py-3 rounded-xl transition-colors flex items-center justify-center gap-2 text-sm">
                 تسجيل خروج 🚪
               </button>
