@@ -1,7 +1,7 @@
 // المسار: app/dashboard/teachers/page.tsx
 "use client";
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
 const supabase = createClient(
@@ -13,11 +13,22 @@ export default function Teachers() {
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [showTrash, setShowTrash] = useState(false);
-  const [searchQuery, setSearchQuery] = useState(''); // 👈 حالة البحث الذكي
   
+  // حالات الفلاتر والبحث المتقدم
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterStatus, setFilterStatus] = useState('all');
+
+  // حالات نظام الدفعات (Pagination)
+  const [currentPage, setCurrentPage] = useState(1);
+  const ITEMS_PER_PAGE = 25;
+
+  // حالات العمليات الجماعية
+  const [selectedTeachers, setSelectedTeachers] = useState<string[]>([]);
+  const [bulkLoading, setBulkLoading] = useState(false);
+
   // حالات الفورم (إضافة معلم)
   const [fullName, setFullName] = useState('');
-  const [gender, setGender] = useState('male'); // 👈 حالة الجنس
+  const [gender, setGender] = useState('male');
   const [subjects, setSubjects] = useState(''); 
   const [zoomLink, setZoomLink] = useState('');
   const [whatsappLink, setWhatsappLink] = useState('');
@@ -26,13 +37,12 @@ export default function Teachers() {
   // حالات التعديل (Modal)
   const [editingTeacher, setEditingTeacher] = useState<any | null>(null);
   const [editFullName, setEditFullName] = useState('');
-  const [editGender, setEditGender] = useState('male'); // 👈 حالة الجنس في التعديل
+  const [editGender, setEditGender] = useState('male');
   const [editSubjects, setEditSubjects] = useState('');
   const [editZoomLink, setEditZoomLink] = useState('');
   const [editWhatsappLink, setEditWhatsappLink] = useState('');
   const [editLoading, setEditLoading] = useState(false);
 
-  // حالة الإشعارات
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
 
   const showToast = (msg: string, type: 'success' | 'error') => {
@@ -44,6 +54,12 @@ export default function Teachers() {
     fetchInitialData();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showTrash]);
+
+  // العودة للصفحة الأولى وتفريغ التحديد عند تغيير الفلاتر
+  useEffect(() => {
+    setCurrentPage(1);
+    setSelectedTeachers([]);
+  }, [searchQuery, filterStatus, showTrash]);
 
   const fetchInitialData = async () => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -62,11 +78,77 @@ export default function Teachers() {
     if (data) setTeachers(data);
   };
 
-  // 👈 فلترة المعلمين للبحث الفوري
+  // تطبيق الفلاتر المتقدمة
   const filteredTeachers = useMemo(() => {
-    if (!searchQuery) return teachers;
-    return teachers.filter(t => t.full_name?.toLowerCase().includes(searchQuery.toLowerCase()));
-  }, [teachers, searchQuery]);
+    let filtered = teachers;
+    if (searchQuery) filtered = filtered.filter(t => t.full_name?.toLowerCase().includes(searchQuery.toLowerCase()));
+    if (filterStatus !== 'all') {
+      const isActive = filterStatus === 'active';
+      filtered = filtered.filter(t => t.is_active === isActive);
+    }
+    return filtered;
+  }, [teachers, searchQuery, filterStatus]);
+
+  // تطبيق نظام الدفعات (Pagination)
+  const paginatedTeachers = useMemo(() => {
+    const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
+    return filteredTeachers.slice(startIndex, startIndex + ITEMS_PER_PAGE);
+  }, [filteredTeachers, currentPage]);
+
+  const totalPages = Math.ceil(filteredTeachers.length / ITEMS_PER_PAGE) || 1;
+
+  // دوال العمليات الجماعية
+  const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.checked) {
+      setSelectedTeachers(paginatedTeachers.map(t => t.id));
+    } else {
+      setSelectedTeachers([]);
+    }
+  };
+
+  const handleSelectTeacher = (teacherId: string) => {
+    setSelectedTeachers(prev => 
+      prev.includes(teacherId) ? prev.filter(id => id !== teacherId) : [...prev, teacherId]
+    );
+  };
+
+  const handleBulkStatusUpdate = async (newStatus: boolean) => {
+    if (selectedTeachers.length === 0) return;
+    const statusName = newStatus ? 'نشط' : 'مجمد';
+    
+    if (!confirm(`هل أنت متأكد من تغيير حالة ${selectedTeachers.length} معلم إلى "${statusName}"؟`)) return;
+    
+    setBulkLoading(true);
+    const { error } = await supabase.from('teachers').update({ is_active: newStatus }).in('id', selectedTeachers);
+
+    if (!error) {
+      showToast(`تم تحديث حالة ${selectedTeachers.length} معلم بنجاح!`, 'success');
+      setSelectedTeachers([]);
+      fetchTeachers();
+    } else {
+      showToast('حدث خطأ أثناء التحديث الجماعي.', 'error');
+    }
+    setBulkLoading(false);
+  };
+
+  const handleBulkDeleteToggle = async () => {
+    if (selectedTeachers.length === 0) return;
+    const actionText = showTrash ? 'استرجاع' : 'نقل للسلة';
+    
+    if (!confirm(`هل أنت متأكد من ${actionText} ${selectedTeachers.length} معلم؟`)) return;
+
+    setBulkLoading(true);
+    const { error } = await supabase.from('teachers').update({ is_deleted: !showTrash }).in('id', selectedTeachers);
+
+    if (!error) {
+      showToast(`تم ${actionText} ${selectedTeachers.length} معلم بنجاح!`, 'success');
+      setSelectedTeachers([]);
+      fetchTeachers();
+    } else {
+      showToast(`حدث خطأ أثناء الإجراء الجماعي.`, 'error');
+    }
+    setBulkLoading(false);
+  };
 
   const handleAddTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -78,7 +160,7 @@ export default function Teachers() {
     const { error } = await supabase.from('teachers').insert([{
       supervisor_id: currentUserId,
       full_name: fullName,
-      gender: gender, // 👈 حفظ الجنس
+      gender: gender,
       subjects: subjectsArray,
       zoom_link: zoomLink,
       whatsapp_group_link: whatsappLink,
@@ -96,17 +178,15 @@ export default function Teachers() {
     setLoading(false);
   };
 
-  // فتح نافذة التعديل
   const openEditModal = (teacher: any) => {
     setEditingTeacher(teacher);
     setEditFullName(teacher.full_name || '');
-    setEditGender(teacher.gender || 'male'); // 👈 جلب الجنس للتعديل
+    setEditGender(teacher.gender || 'male');
     setEditSubjects(teacher.subjects ? teacher.subjects.join(', ') : '');
     setEditZoomLink(teacher.zoom_link || '');
     setEditWhatsappLink(teacher.whatsapp_group_link || '');
   };
 
-  // حفظ التعديلات
   const handleUpdateTeacher = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editFullName || !editingTeacher) return;
@@ -118,7 +198,7 @@ export default function Teachers() {
       .from('teachers')
       .update({
         full_name: editFullName,
-        gender: editGender, // 👈 تحديث الجنس
+        gender: editGender,
         subjects: subjectsArray,
         zoom_link: editZoomLink,
         whatsapp_group_link: editWhatsappLink
@@ -135,10 +215,9 @@ export default function Teachers() {
     setEditLoading(false);
   };
 
-  // الحذف المؤقت (نقل لسلة المحذوفات) أو الاسترجاع
   const handleToggleDelete = async (teacherId: string, currentDeletedState: boolean) => {
-    const actionText = currentDeletedState ? 'استرجاع' : 'حذف';
-    if (!confirm(`هل أنت متأكد من ${actionText} هذا المعلم؟`)) return;
+    const actionText = currentDeletedState ? 'استرجاع' : 'نقل للسلة';
+    if (!confirm(`هل أنت متأكد من ${actionText}؟`)) return;
 
     const { error } = await supabase
       .from('teachers')
@@ -146,10 +225,10 @@ export default function Teachers() {
       .eq('id', teacherId);
 
     if (!error) {
-      showToast(`تم ${actionText} المعلم بنجاح`, 'success');
+      showToast(`تم ${actionText} بنجاح`, 'success');
       fetchTeachers();
     } else {
-      showToast(`حدث خطأ أثناء ${actionText} المعلم`, 'error');
+      showToast(`حدث خطأ أثناء الإجراء`, 'error');
     }
   };
 
@@ -163,6 +242,37 @@ export default function Teachers() {
     }
   };
 
+  // دوال التنظيف العميق
+  const handleHardDeleteSingle = async (teacherId: string) => {
+    if (!confirm('⚠️ تحذير: سيتم مسح هذا المعلم نهائياً من قاعدة البيانات. هل أنت متأكد؟')) return;
+    
+    const { error } = await supabase.from('teachers').delete().eq('id', teacherId);
+    
+    if (!error) {
+      showToast('تم الحذف النهائي بنجاح 🧹', 'success');
+      fetchTeachers();
+    } else {
+      showToast('حدث خطأ أثناء الحذف النهائي.', 'error');
+    }
+  };
+
+  const handleEmptyTrash = async () => {
+    if (!confirm('🚨 تحذير خطير: سيتم مسح جميع المعلمين في السلة نهائياً ولا يمكن استرجاعهم! هل تريد الاستمرار؟')) return;
+    if (!confirm('تأكيد أخير: هل أنت متأكد 100% من تنظيف السلة بالكامل؟ 🧨')) return;
+    
+    setBulkLoading(true);
+    const { error } = await supabase.from('teachers').delete().eq('is_deleted', true);
+    
+    if (!error) {
+      showToast('تم تنظيف السلة بالكامل! 🧹', 'success');
+      fetchTeachers();
+      setSelectedTeachers([]);
+    } else {
+      showToast('حدث خطأ أثناء تنظيف السلة.', 'error');
+    }
+    setBulkLoading(false);
+  };
+
   const openLink = (link: string) => {
     if (link && link.includes('http')) {
       window.open(link, '_blank');
@@ -172,12 +282,33 @@ export default function Teachers() {
   };
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-6 pb-24">
       
-      {/* نظام الإشعارات */}
       {toast.msg && (
         <div className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-full shadow-2xl font-bold text-sm flex items-center gap-2 ${toast.type === 'success' ? 'bg-emerald-500 text-white border border-emerald-400' : 'bg-red-500 text-white border border-red-400'}`}>
           <span>{toast.type === 'success' ? '✅' : '⚠️'}</span> {toast.msg}
+        </div>
+      )}
+
+      {/* الشريط العائم للعمليات الجماعية */}
+      {selectedTeachers.length > 0 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-[#161a22] border border-[#C5A059] shadow-[0_10px_40px_rgba(0,0,0,0.6)] rounded-2xl px-4 py-3 flex items-center justify-between sm:justify-center gap-3 sm:gap-6 w-[95%] sm:w-auto overflow-x-auto whitespace-nowrap">
+          <span className="bg-[#C5A059] text-[#12151c] font-bold px-3 py-1.5 rounded-lg text-sm">
+            {selectedTeachers.length} محدد
+          </span>
+          
+          {!showTrash ? (
+            <div className="flex gap-2">
+              <button disabled={bulkLoading} onClick={() => handleBulkStatusUpdate(true)} className="bg-emerald-900/40 text-emerald-400 hover:bg-emerald-600 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors border border-emerald-900/50">تفعيل 🟢</button>
+              <button disabled={bulkLoading} onClick={() => handleBulkStatusUpdate(false)} className="bg-gray-800 text-gray-400 hover:bg-gray-700 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors border border-gray-700">تجميد ⚪</button>
+              <div className="w-px bg-[#232936] mx-1"></div>
+              <button disabled={bulkLoading} onClick={handleBulkDeleteToggle} className="bg-red-900/20 text-red-400 hover:bg-red-700 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">نقل للسلة 🗑️</button>
+            </div>
+          ) : (
+            <button disabled={bulkLoading} onClick={handleBulkDeleteToggle} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-4 py-1.5 rounded-lg text-xs font-bold transition-colors">
+              استرجاع للكل ♻️
+            </button>
+          )}
         </div>
       )}
 
@@ -191,19 +322,30 @@ export default function Teachers() {
             {showTrash ? 'يمكنك استعادة أي معلم تم حذفه مسبقاً' : 'إدارة بيانات المعلمين، الروابط الدائمة، والحالة'}
           </p>
         </div>
-        <button
-          onClick={() => setShowTrash(!showTrash)}
-          className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${
-            showTrash 
-              ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' 
-              : 'bg-red-900/20 text-red-400 border border-red-900/50 hover:bg-red-900/40'
-          }`}
-        >
-          <span>{showTrash ? '📋 عرض المعلمين النشطين' : '🗑️ سلة المحذوفات'}</span>
-        </button>
+        <div className="flex gap-2">
+          {showTrash && teachers.length > 0 && (
+            <button
+              onClick={handleEmptyTrash}
+              disabled={bulkLoading}
+              className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2"
+            >
+              <span>🧨 تنظيف السلة</span>
+            </button>
+          )}
+          <button
+            onClick={() => setShowTrash(!showTrash)}
+            className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${
+              showTrash 
+                ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' 
+                : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'
+            }`}
+          >
+            <span>{showTrash ? '📋 عرض المعلمين النشطين' : '🗑️ سلة المحذوفات'}</span>
+          </button>
+        </div>
       </div>
       
-      {/* فورم إضافة معلم (يظهر فقط في العرض العادي) */}
+      {/* فورم إضافة معلم */}
       {!showTrash && (
         <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg">
           <h2 className="text-base sm:text-lg font-bold text-white mb-4 flex items-center gap-2">
@@ -242,16 +384,38 @@ export default function Teachers() {
         </div>
       )}
 
-      {/* 👈 شريط البحث الذكي */}
-      <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 shadow-lg flex items-center gap-3">
-        <span className="text-xl">🔍</span>
-        <input 
-          type="text" 
-          value={searchQuery} 
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="ابحث عن معلم بالاسم..." 
-          className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
-        />
+      {/* شريط الفلاتر والبحث المتقدم */}
+      <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg space-y-4">
+        <div className="flex justify-between items-center border-b border-[#232936] pb-3">
+          <h3 className="text-sm font-bold text-[#9BA5B5] flex items-center gap-2">
+            <span className="text-lg">🎛️</span> أدوات الفلترة والبحث
+          </h3>
+          {(searchQuery || filterStatus !== 'all') && (
+            <button 
+              onClick={() => { setSearchQuery(''); setFilterStatus('all'); }} 
+              className="text-xs bg-red-900/20 text-red-400 hover:bg-red-600 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors"
+            >
+              ❌ مسح الفلاتر
+            </button>
+          )}
+        </div>
+        <div className="flex flex-col sm:flex-row items-center gap-3">
+          <div className="flex-1 w-full flex items-center gap-3 bg-[#0d1015] border border-[#232936] px-4 py-2.5 rounded-lg focus-within:border-[#C5A059] transition-colors">
+            <span className="text-lg">🔍</span>
+            <input 
+              type="text" 
+              value={searchQuery} 
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ابحث باسم المعلم..." 
+              className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
+            />
+          </div>
+          <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} disabled={showTrash} className="w-full sm:w-48 bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-[#C5A059] disabled:opacity-50">
+            <option value="all">كل الحالات</option>
+            <option value="active">🟢 نشط</option>
+            <option value="inactive">⚪ مجمد</option>
+          </select>
+        </div>
       </div>
 
       {/* جدول المعلمين */}
@@ -265,6 +429,14 @@ export default function Teachers() {
           <table className="w-full text-right min-w-[650px] text-xs sm:text-sm">
             <thead className="bg-[#0d1015] text-[#6B7A90]">
               <tr>
+                <th className="p-4 w-12 text-center">
+                  <input 
+                    type="checkbox" 
+                    onChange={handleSelectAll} 
+                    checked={selectedTeachers.length === paginatedTeachers.length && paginatedTeachers.length > 0}
+                    className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer"
+                  />
+                </th>
                 <th className="p-4">الاسم</th>
                 <th className="p-4">المواد</th>
                 <th className="p-4 text-center">الروابط</th>
@@ -273,11 +445,17 @@ export default function Teachers() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#232936]">
-              {/* 👈 استخدام المصفوفة المفلترة للبحث */}
-              {filteredTeachers.map((teacher) => (
-                <tr key={teacher.id} className={`hover:bg-[#1b212b]/50 ${!teacher.is_active ? 'opacity-60' : ''}`}>
-                  <td className="p-4 font-bold text-white whitespace-nowrap flex items-center gap-2">
-                    {/* 👈 وسام أستاذ / أستاذة */}
+              {paginatedTeachers.map((teacher) => (
+                <tr key={teacher.id} className={`hover:bg-[#1b212b]/50 ${!teacher.is_active ? 'opacity-60' : ''} ${selectedTeachers.includes(teacher.id) ? 'bg-[#C5A059]/10' : ''}`}>
+                  <td className="p-4 text-center">
+                    <input 
+                      type="checkbox" 
+                      checked={selectedTeachers.includes(teacher.id)}
+                      onChange={() => handleSelectTeacher(teacher.id)}
+                      className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer"
+                    />
+                  </td>
+                  <td className="p-4 font-bold text-white whitespace-nowrap flex items-center gap-2 cursor-pointer" onClick={() => handleSelectTeacher(teacher.id)}>
                     <span className={`text-[10px] px-2 py-0.5 rounded-full ${teacher.gender === 'female' ? 'bg-pink-900/30 text-pink-400 border border-pink-900/50' : 'bg-blue-900/30 text-blue-400 border border-blue-900/50'}`}>
                       {teacher.gender === 'female' ? 'أستاذة' : 'أستاذ'}
                     </span>
@@ -307,34 +485,25 @@ export default function Teachers() {
                     <div className="flex justify-center items-center gap-2">
                       {!showTrash ? (
                         <>
-                          <button 
-                            onClick={() => openEditModal(teacher)} 
-                            title="تعديل بيانات المعلم"
-                            className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs"
-                          >
+                          <button onClick={() => openEditModal(teacher)} title="تعديل بيانات المعلم" className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">
                             ✏️ تعديل
                           </button>
-                          <button 
-                            onClick={() => handleToggleActive(teacher.id, teacher.is_active)} 
-                            className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition-colors ${teacher.is_active ? 'bg-orange-600/20 text-orange-400 hover:bg-orange-600 hover:text-white' : 'bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white'}`}
-                          >
+                          <button onClick={() => handleToggleActive(teacher.id, teacher.is_active)} className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition-colors ${teacher.is_active ? 'bg-orange-600/20 text-orange-400 hover:bg-orange-600 hover:text-white' : 'bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white'}`}>
                             {teacher.is_active ? 'تجميد' : 'تفعيل'}
                           </button>
-                          <button 
-                            onClick={() => handleToggleDelete(teacher.id, false)} 
-                            title="نقل لسلة المحذوفات"
-                            className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs"
-                          >
+                          <button onClick={() => handleToggleDelete(teacher.id, false)} title="نقل لسلة المحذوفات" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">
                             🗑️
                           </button>
                         </>
                       ) : (
-                        <button 
-                          onClick={() => handleToggleDelete(teacher.id, true)} 
-                          className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors text-xs"
-                        >
-                          ♻️ استرجاع المعلم
-                        </button>
+                        <>
+                          <button onClick={() => handleToggleDelete(teacher.id, true)} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors text-xs">
+                            ♻️ استرجاع
+                          </button>
+                          <button onClick={() => handleHardDeleteSingle(teacher.id)} title="حذف نهائي (لا يمكن الاسترجاع)" className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">
+                            ❌ حذف نهائي
+                          </button>
+                        </>
                       )}
                     </div>
                   </td>
@@ -342,15 +511,38 @@ export default function Teachers() {
               ))}
             </tbody>
           </table>
-          {filteredTeachers.length === 0 && (
+          {paginatedTeachers.length === 0 && (
             <div className="p-8 text-center text-gray-500 font-bold text-sm">
-              {searchQuery ? 'لا توجد نتائج مطابقة للبحث.' : (showTrash ? 'سلة المحذوفات فارغة.' : 'لا يوجد معلمون مسجلون بعد.')}
+              لا توجد بيانات مطابقة للبحث أو الفلتر المختار.
             </div>
           )}
         </div>
+        
+        {/* أزرار التحكم في الدفعات (Pagination) */}
+        {totalPages > 1 && (
+          <div className="p-4 border-t border-[#232936] flex justify-between items-center bg-[#0d1015]">
+            <button 
+              onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
+              disabled={currentPage === 1}
+              className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
+            >
+              السابق
+            </button>
+            <span className="text-sm font-bold text-[#9BA5B5]">
+              صفحة {currentPage} من {totalPages}
+            </span>
+            <button 
+              onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
+              disabled={currentPage === totalPages}
+              className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
+            >
+              التالي
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* نافذة التعديل المنبثقة (Edit Modal) */}
+      {/* نافذة التعديل المنبثقة */}
       {editingTeacher && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto">
