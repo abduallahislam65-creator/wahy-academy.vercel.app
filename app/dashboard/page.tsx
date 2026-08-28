@@ -1,3 +1,4 @@
+// المسار: app/dashboard/page.tsx
 "use client";
 
 import { useState, useEffect } from 'react';
@@ -11,7 +12,7 @@ const supabase = createClient(
 
 export default function DashboardHome() {
   const [currentUser, setCurrentUser] = useState<string>('جاري التحميل...');
-  const [userRole, setUserRole] = useState<string>('supervisor'); // 👈 السطر الجديد للخصوصية الهرمية
+  const [userRole, setUserRole] = useState<string>('supervisor');
   const [loading, setLoading] = useState(true);
 
   // الإحصائيات
@@ -39,42 +40,30 @@ export default function DashboardHome() {
       const { data: profile } = await supabase.from('profiles').select('full_name, role').eq('id', user.id).single();
       if (profile) {
         setCurrentUser(profile.full_name || 'مدير الأكاديمية');
-        setUserRole(profile.role || 'supervisor'); // 👈 حفظ رتبة الشخص الحالي
+        setUserRole(profile.role || 'supervisor');
       }
     }
 
-    // 2. جلب الإحصائيات الحيوية (قاعدة البيانات ستفلتر الأرقام تلقائياً حسب الرتبة)
-    const { count: studentsCount } = await supabase.from('students').select('*', { count: 'exact', head: true }).eq('status', 'active');
-    const { count: teachersCount } = await supabase.from('teachers').select('*', { count: 'exact', head: true }).eq('is_active', true);
-    
-    // حساب ترايلات الشهر الحالي
-    const today = new Date();
-    const firstDayOfMonth = new Date(today.getFullYear(), today.getMonth(), 1).toISOString();
-    
-    const { data: trialsThisMonth } = await supabase
-      .from('trials')
-      .select('status')
-      .gte('created_at', firstDayOfMonth);
+    // ==========================================
+    // 2. 🚀 جلب الإحصائيات الحيوية عبر الدالة السيرفرية (RPC)
+    // هذا السطر يستبدل آلاف العمليات في المتصفح!
+    // ==========================================
+    const { data: statsData, error: statsError } = await supabase.rpc('get_dashboard_stats');
 
-    let monthlyCount = 0;
-    let successRate = 0;
-
-    if (trialsThisMonth) {
-      monthlyCount = trialsThisMonth.length;
-      const successfulTrials = trialsThisMonth.filter(t => t.status === 'success').length;
-      const resolvedTrials = trialsThisMonth.filter(t => t.status === 'success' || t.status === 'failed').length;
-      
-      if (resolvedTrials > 0) {
-        successRate = Math.round((successfulTrials / resolvedTrials) * 100);
+    if (!statsError && statsData) {
+      // حساب معدل التحويل (النجاح) بناءً على إجمالي ترايلات الشهر
+      let calcSuccessRate = 0;
+      if (statsData.trials_this_month > 0) {
+        calcSuccessRate = Math.round((statsData.successful_trials_this_month / statsData.trials_this_month) * 100);
       }
-    }
 
-    setStats({
-      activeStudents: studentsCount || 0,
-      activeTeachers: teachersCount || 0,
-      monthlyTrials: monthlyCount,
-      successRate: successRate
-    });
+      setStats({
+        activeStudents: statsData.active_students || 0,
+        activeTeachers: statsData.active_teachers || 0,
+        monthlyTrials: statsData.trials_this_month || 0,
+        successRate: calcSuccessRate
+      });
+    }
 
     // 3. آخر الاشتراكات (النبض)
     const { data: recent } = await supabase
@@ -86,10 +75,11 @@ export default function DashboardHome() {
     if (recent) setRecentSuccesses(recent);
 
     // 4. الترايلات المنسية (مضى موعدها ولم تتغير حالتها)
+    const today = new Date();
     const todayStr = today.toISOString().split('T')[0];
     const { data: forgotten } = await supabase
       .from('trials')
-      .select('student_name, trial_date')
+      .select('student_name, trial_date, id')
       .eq('status', 'pending')
       .lt('trial_date', todayStr)
       .order('trial_date', { ascending: true })
@@ -106,10 +96,10 @@ export default function DashboardHome() {
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-2xl font-bold text-gray-100">
-            {userRole === 'master' ? '👑 لوحة القيادة التنفيذية' : `أهلاً بك مجدداً، ${currentUser} 👋`}
+            {userRole === 'admin' || userRole === 'master' ? '👑 لوحة القيادة التنفيذية' : `أهلاً بك مجدداً، ${currentUser} 👋`}
           </h1>
           <p className="text-sm text-[#9BA5B5] mt-1">
-            {userRole === 'master' ? `مرحباً بك يا ${currentUser}. إليك الأداء العام للأكاديمية.` : 'إليك ملخص سريع لعملياتك اليوم.'}
+            {userRole === 'admin' || userRole === 'master' ? `مرحباً بك يا ${currentUser}. إليك الأداء العام للأكاديمية.` : 'إليك ملخص سريع لعملياتك اليوم.'}
           </p>
         </div>
         <button onClick={fetchDashboardData} className="bg-[#161a22] hover:bg-[#1b212b] text-white px-3 py-2 rounded-lg border border-[#232936] transition-colors text-sm flex items-center gap-2">
@@ -122,7 +112,7 @@ export default function DashboardHome() {
       ) : (
         <>
           {/* 🚀 منطقة الوصول السريع (Quick Actions) - تظهر للمشرفين فقط */}
-          {userRole !== 'master' && (
+          {userRole !== 'master' && userRole !== 'admin' && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <Link href="/dashboard/trials" className="bg-gradient-to-r from-blue-900/40 to-blue-800/20 hover:from-blue-800/50 hover:to-blue-700/30 border border-blue-900/50 rounded-xl p-4 flex items-center justify-between transition-all group shadow-sm">
                 <div className="flex items-center gap-3">
