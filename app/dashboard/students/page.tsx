@@ -1,7 +1,7 @@
 // المسار: app/dashboard/students/page.tsx
 "use client";
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
 
 const supabase = createClient(
@@ -14,7 +14,8 @@ export default function Students() {
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
   const [currentUserId, setCurrentUserId] = useState<string>('');
-  const [showTrash, setShowTrash] = useState(false); // 👈 حالة عرض سلة المحذوفات
+  const [showTrash, setShowTrash] = useState(false);
+  const [searchQuery, setSearchQuery] = useState(''); // 👈 حالة بحث الطلاب الفوري
 
   // حالات فورم إضافة طالب يدوي
   const [fullName, setFullName] = useState('');
@@ -24,6 +25,11 @@ export default function Students() {
   const [familyGroupLink, setFamilyGroupLink] = useState('');
   const [loading, setLoading] = useState(false);
   
+  // 👈 حالات Combobox للبحث عن معلم في الفورم الرئيسي
+  const [teacherSearch, setTeacherSearch] = useState('');
+  const [isTeacherDropdownOpen, setIsTeacherDropdownOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
   // حالات التعديل (Modal)
   const [editingStudent, setEditingStudent] = useState<any | null>(null);
   const [editFullName, setEditFullName] = useState('');
@@ -33,6 +39,11 @@ export default function Students() {
   const [editFamilyGroupLink, setEditFamilyGroupLink] = useState('');
   const [editLoading, setEditLoading] = useState(false);
 
+  // 👈 حالات Combobox للبحث عن معلم في فورم التعديل
+  const [editTeacherSearch, setEditTeacherSearch] = useState('');
+  const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
+  const editDropdownRef = useRef<HTMLDivElement>(null);
+
   // حالة الإشعارات
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
 
@@ -41,9 +52,32 @@ export default function Students() {
     setTimeout(() => setToast({ msg: '', type: null }), 3000);
   };
 
+  // 👈 إغلاق القوائم المنسدلة الذكية عند النقر خارجها
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setIsTeacherDropdownOpen(false);
+      }
+      if (editDropdownRef.current && !editDropdownRef.current.contains(event.target as Node)) {
+        setIsEditTeacherDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
   useEffect(() => {
     fetchInitialData();
-  }, [showTrash]); // 👈 إعادة الجلب عند تغيير حالة السلة
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showTrash]);
+
+  // 👈 مزامنة اسم المعلم المختار في الـ Combobox الرئيسي
+  useEffect(() => {
+    if (teacherId && teachers.length > 0) {
+      const selected = teachers.find(t => t.id === teacherId);
+      if (selected) setTeacherSearch(selected.full_name);
+    }
+  }, [teacherId, teachers]);
 
   const fetchInitialData = async () => {
     const { data: { user } } = await supabase.auth.getUser();
@@ -53,22 +87,39 @@ export default function Students() {
       if (profile) setCurrentUser(profile.full_name || 'موظف');
     }
     
-    // جلب المعلمين النشطين فقط للقائمة المنسدلة
-    const { data: tData } = await supabase.from('teachers').select('id, full_name').eq('is_active', true).eq('is_deleted', false);
+    // 👈 جلب المعلمين مع حقل النوع (gender)
+    const { data: tData } = await supabase.from('teachers').select('id, full_name, gender').eq('is_active', true).eq('is_deleted', false);
     if (tData) setTeachers(tData);
 
     fetchStudents();
   };
 
   const fetchStudents = async () => {
-    // 👈 فلترة بناءً على هل نحن في السلة أم القائمة الرئيسية
     const { data } = await supabase
       .from('students')
-      .select('*, teachers(full_name)')
+      .select('*, teachers(full_name, gender)') // 👈 جلب النوع مع المعلم
       .eq('is_deleted', showTrash)
       .order('created_at', { ascending: false });
     if (data) setStudents(data);
   };
+
+  // 👈 فلترة الطلاب للبحث الفوري
+  const filteredStudents = useMemo(() => {
+    if (!searchQuery) return students;
+    return students.filter(s => s.full_name?.toLowerCase().includes(searchQuery.toLowerCase()));
+  }, [students, searchQuery]);
+
+  // 👈 فلترة المعلمين للـ Combobox الرئيسي
+  const filteredTeachersCombobox = useMemo(() => {
+    if (!teacherSearch) return teachers;
+    return teachers.filter(t => t.full_name.toLowerCase().includes(teacherSearch.toLowerCase()));
+  }, [teachers, teacherSearch]);
+
+  // 👈 فلترة المعلمين للـ Combobox الخاص بالتعديل
+  const filteredEditTeachersCombobox = useMemo(() => {
+    if (!editTeacherSearch) return teachers;
+    return teachers.filter(t => t.full_name.toLowerCase().includes(editTeacherSearch.toLowerCase()));
+  }, [teachers, editTeacherSearch]);
 
   const handleAddStudent = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,7 +139,7 @@ export default function Students() {
 
     if (!error) {
       showToast('تم تسجيل الطالب بنجاح! 🎉', 'success');
-      setFullName(''); setAge(''); setSubjects(''); setTeacherId(''); setFamilyGroupLink('');
+      setFullName(''); setAge(''); setSubjects(''); setTeacherId(''); setTeacherSearch(''); setFamilyGroupLink('');
       fetchStudents();
     } else {
       showToast('حدث خطأ أثناء تسجيل الطالب', 'error');
@@ -114,6 +165,14 @@ export default function Students() {
     setEditSubjects(student.subjects || '');
     setEditTeacherId(student.teacher_id || '');
     setEditFamilyGroupLink(student.family_group_link || '');
+    
+    // ضبط اسم المعلم في مربع بحث التعديل
+    if (student.teacher_id) {
+      const selected = teachers.find(t => t.id === student.teacher_id);
+      if (selected) setEditTeacherSearch(selected.full_name);
+    } else {
+      setEditTeacherSearch('');
+    }
   };
 
   // حفظ التعديلات
@@ -220,13 +279,45 @@ export default function Students() {
               <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المسار / المواد</label>
               <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} placeholder="مثال: قرآن" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
             </div>
-            <div className="col-span-1 md:col-span-2">
+            
+            {/* 👈 البحث الذكي عن المعلم (Combobox) */}
+            <div className="col-span-1 md:col-span-2 relative" ref={dropdownRef}>
               <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم</label>
-              <select value={teacherId} onChange={(e) => setTeacherId(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm appearance-none focus:border-[#C5A059]" required>
-                <option value="" disabled>اختر المعلم...</option>
-                {teachers.map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
-              </select>
+              <input
+                type="text"
+                value={teacherSearch}
+                onChange={(e) => {
+                  setTeacherSearch(e.target.value);
+                  setTeacherId('');
+                  setIsTeacherDropdownOpen(true);
+                }}
+                onFocus={() => setIsTeacherDropdownOpen(true)}
+                placeholder="ابحث عن معلم..."
+                className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
+                required
+              />
+              {isTeacherDropdownOpen && filteredTeachersCombobox.length > 0 && (
+                <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
+                  {filteredTeachersCombobox.map((t) => (
+                    <li
+                      key={t.id}
+                      onClick={() => {
+                        setTeacherId(t.id);
+                        setTeacherSearch(t.full_name);
+                        setIsTeacherDropdownOpen(false);
+                      }}
+                      className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center gap-2"
+                    >
+                      <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                        {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                      </span>
+                      {t.full_name}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
+
             <div className="col-span-1 md:col-span-2">
               <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">رابط جروب الأسرة (WhatsApp)</label>
               <input type="url" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
@@ -240,11 +331,23 @@ export default function Students() {
         </div>
       )}
 
+      {/* 👈 شريط البحث الذكي عن الطلاب */}
+      <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 shadow-lg flex items-center gap-3">
+        <span className="text-xl">🔍</span>
+        <input 
+          type="text" 
+          value={searchQuery} 
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="ابحث عن طالب بالاسم..." 
+          className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
+        />
+      </div>
+
       {/* جدول الطلاب */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg overflow-hidden">
         <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
           <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5]">
-            {showTrash ? 'الطلاب المحذوفين' : 'سجل الطلاب الكلي'} ({students.length})
+            {showTrash ? 'الطلاب المحذوفين' : 'سجل الطلاب الكلي'} ({filteredStudents.length})
           </h3>
         </div>
         <div className="overflow-x-auto">
@@ -259,7 +362,8 @@ export default function Students() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#232936]">
-              {students.map((student) => (
+              {/* 👈 استخدام المصفوفة المفلترة */}
+              {filteredStudents.map((student) => (
                 <tr key={student.id} className={`hover:bg-[#1b212b]/50 ${student.status === 'stopped' ? 'opacity-60 grayscale' : ''}`}>
                   <td className="p-4">
                     <div className="font-bold text-white whitespace-nowrap">{student.full_name}</div>
@@ -267,7 +371,15 @@ export default function Students() {
                       {student.subjects || 'لم تحدد المادة'} {student.age ? `(العمر: ${student.age})` : ''}
                     </div>
                   </td>
-                  <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap">{student.teachers?.full_name || 'غير محدد'}</td>
+                  <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap flex items-center gap-1.5 h-full pt-6">
+                    {/* 👈 وسام المعلم */}
+                    {student.teachers && (
+                      <span className={`text-[9px] px-1.5 py-0.5 rounded ${student.teachers.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                        {student.teachers.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                      </span>
+                    )}
+                    {student.teachers?.full_name || 'غير محدد'}
+                  </td>
                   <td className="p-4 text-center whitespace-nowrap">
                     <button onClick={() => openWhatsApp(student.family_group_link)} className="bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white px-3 py-1.5 rounded-lg transition-colors font-bold text-xs">
                       مراسلة 💬
@@ -322,9 +434,9 @@ export default function Students() {
               ))}
             </tbody>
           </table>
-          {students.length === 0 && (
+          {filteredStudents.length === 0 && (
             <div className="p-8 text-center text-gray-500 font-bold text-sm">
-              {showTrash ? 'سلة المحذوفات فارغة.' : 'لا يوجد طلاب مسجلون.'}
+              {searchQuery ? 'لا توجد نتائج مطابقة للبحث.' : (showTrash ? 'سلة المحذوفات فارغة.' : 'لا يوجد طلاب مسجلون.')}
             </div>
           )}
         </div>
@@ -368,18 +480,45 @@ export default function Students() {
                   />
                 </div>
               </div>
-              <div>
+              
+              {/* 👈 البحث الذكي عن المعلم في التعديل */}
+              <div className="relative" ref={editDropdownRef}>
                 <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تغيير المعلم</label>
-                <select 
-                  value={editTeacherId} 
-                  onChange={(e) => setEditTeacherId(e.target.value)} 
-                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm appearance-none focus:outline-none focus:border-[#C5A059]" 
+                <input
+                  type="text"
+                  value={editTeacherSearch}
+                  onChange={(e) => {
+                    setEditTeacherSearch(e.target.value);
+                    setEditTeacherId('');
+                    setIsEditTeacherDropdownOpen(true);
+                  }}
+                  onFocus={() => setIsEditTeacherDropdownOpen(true)}
+                  placeholder="ابحث عن معلم..."
+                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
                   required
-                >
-                  <option value="" disabled>اختر المعلم...</option>
-                  {teachers.map((t) => <option key={t.id} value={t.id}>{t.full_name}</option>)}
-                </select>
+                />
+                {isEditTeacherDropdownOpen && filteredEditTeachersCombobox.length > 0 && (
+                  <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
+                    {filteredEditTeachersCombobox.map((t) => (
+                      <li
+                        key={t.id}
+                        onClick={() => {
+                          setEditTeacherId(t.id);
+                          setEditTeacherSearch(t.full_name);
+                          setIsEditTeacherDropdownOpen(false);
+                        }}
+                        className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center gap-2"
+                      >
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                          {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                        </span>
+                        {t.full_name}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
+
               <div>
                 <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">جروب WhatsApp</label>
                 <input 
