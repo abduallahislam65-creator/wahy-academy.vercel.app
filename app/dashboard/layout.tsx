@@ -159,6 +159,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { name: 'الحصص التجريبية', href: '/dashboard/trials', icon: '📝' },
     { name: 'الجدول والمراسلة', href: '/dashboard/schedule', icon: '🗓️' },
     { name: 'التحليلات والأداء', href: '/dashboard/analytics', icon: '📊' },
+    { name: 'الماليات والرواتب', href: '/dashboard/finances', icon: '💰' }, // 👈 السطر المُضاف
   ];
 
   return (
