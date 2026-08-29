@@ -4,6 +4,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
+import jsPDF from 'jspdf'; // 👈 استدعاء مكتبة الـ PDF
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || '',
@@ -24,12 +25,12 @@ const studentSchema = z.object({
     z.string().url({ message: 'يجب إدخال رابط صحيح يبدأ بـ http أو https' })
   ]).optional(),
   
-  // 👈 الإضافات المالية لحماية البيانات
+  // 👈 الإضافات المالية لحماية البيانات (تم استبدال الرصيد بتاريخ الاشتراك)
   sessionsCount: z.coerce.number().min(0).default(0),
   sessionDuration: z.coerce.number().min(0).default(0),
   hourlyRate: z.coerce.number().min(0).default(0),
-  remainingHours: z.coerce.number().default(0),
   billingStatus: z.enum(['paid', 'unpaid']).default('paid'),
+  subscriptionDate: z.string().optional(),
 });
 
 export default function Students() {
@@ -42,7 +43,7 @@ export default function Students() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterTeacher, setFilterTeacher] = useState('all');
-  const [filterBilling, setFilterBilling] = useState('all'); // 👈 فلتر الدفع الجديد
+  const [filterBilling, setFilterBilling] = useState('all');
 
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 25;
@@ -60,7 +61,7 @@ export default function Students() {
   const [sessionsCount, setSessionsCount] = useState('');
   const [sessionDuration, setSessionDuration] = useState('30');
   const [hourlyRate, setHourlyRate] = useState('');
-  const [remainingHours, setRemainingHours] = useState('0');
+  const [subscriptionDate, setSubscriptionDate] = useState(new Date().toISOString().split('T')[0]);
   const [billingStatus, setBillingStatus] = useState('paid');
   
   const [loading, setLoading] = useState(false);
@@ -80,10 +81,14 @@ export default function Students() {
   const [editSessionsCount, setEditSessionsCount] = useState('');
   const [editSessionDuration, setEditSessionDuration] = useState('');
   const [editHourlyRate, setEditHourlyRate] = useState('');
-  const [editRemainingHours, setEditRemainingHours] = useState('');
+  const [editSubscriptionDate, setEditSubscriptionDate] = useState('');
   const [editBillingStatus, setEditBillingStatus] = useState('paid');
 
   const [editLoading, setEditLoading] = useState(false);
+
+  // 👈 حالات نافذة الفاتورة
+  const [invoiceStudent, setInvoiceStudent] = useState<any | null>(null);
+  const [invoiceMessage, setInvoiceMessage] = useState('');
 
   const [editTeacherSearch, setEditTeacherSearch] = useState('');
   const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
@@ -154,7 +159,7 @@ export default function Students() {
     if (searchQuery) filtered = filtered.filter(s => s.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
     if (filterStatus !== 'all') filtered = filtered.filter(s => s.status === filterStatus);
     if (filterTeacher !== 'all') filtered = filtered.filter(s => s.teacher_id === filterTeacher);
-    if (filterBilling !== 'all') filtered = filtered.filter(s => s.billing_status === filterBilling); // 👈 تطبيق الفلتر المالي
+    if (filterBilling !== 'all') filtered = filtered.filter(s => s.billing_status === filterBilling);
     return filtered;
   }, [students, searchQuery, filterStatus, filterTeacher, filterBilling]);
 
@@ -240,8 +245,8 @@ export default function Students() {
       sessionsCount,
       sessionDuration,
       hourlyRate,
-      remainingHours,
-      billingStatus
+      billingStatus,
+      subscriptionDate
     });
 
     if (!validation.success) {
@@ -263,7 +268,7 @@ export default function Students() {
       sessions_count: validatedData.sessionsCount,
       session_duration: validatedData.sessionDuration,
       hourly_rate: validatedData.hourlyRate,
-      remaining_hours: validatedData.remainingHours,
+      subscription_date: validatedData.subscriptionDate || null,
       billing_status: validatedData.billingStatus,
       status: 'active',
       is_deleted: false
@@ -274,7 +279,7 @@ export default function Students() {
     } else {
       showToast('تم تسجيل الطالب بنجاح! 🎉', 'success');
       setFullName(''); setAge(''); setSubjects(''); setTeacherId(''); setTeacherSearch(''); setFamilyGroupLink('');
-      setSessionsCount(''); setHourlyRate(''); setRemainingHours('0');
+      setSessionsCount(''); setHourlyRate(''); setSubscriptionDate(new Date().toISOString().split('T')[0]);
       fetchStudents();
     }
     setLoading(false);
@@ -290,7 +295,6 @@ export default function Students() {
     }
   };
 
-  // 👈 دالة تحديث حالة الفاتورة من الجدول مباشرة
   const handleUpdateBilling = async (studentId: string, newBilling: string) => {
     const { error } = await supabase.from('students').update({ billing_status: newBilling }).eq('id', studentId);
     if (!error) {
@@ -311,7 +315,7 @@ export default function Students() {
     setEditSessionsCount(student.sessions_count?.toString() || '0');
     setEditSessionDuration(student.session_duration?.toString() || '30');
     setEditHourlyRate(student.hourly_rate?.toString() || '0');
-    setEditRemainingHours(student.remaining_hours?.toString() || '0');
+    setEditSubscriptionDate(student.subscription_date || '');
     setEditBillingStatus(student.billing_status || 'paid');
     
     if (student.teacher_id) {
@@ -336,7 +340,7 @@ export default function Students() {
       sessionsCount: editSessionsCount,
       sessionDuration: editSessionDuration,
       hourlyRate: editHourlyRate,
-      remainingHours: editRemainingHours,
+      subscriptionDate: editSubscriptionDate,
       billingStatus: editBillingStatus
     });
 
@@ -360,7 +364,7 @@ export default function Students() {
         sessions_count: validatedData.sessionsCount,
         session_duration: validatedData.sessionDuration,
         hourly_rate: validatedData.hourlyRate,
-        remaining_hours: validatedData.remainingHours,
+        subscription_date: validatedData.subscriptionDate || null,
         billing_status: validatedData.billingStatus
       })
       .eq('id', editingStudent.id);
@@ -428,6 +432,53 @@ export default function Students() {
     } else {
       showToast('رابط الجروب غير صالح أو غير مسجل.', 'error');
     }
+  };
+
+  // 👈 دالة توليد الفاتورة والرسالة
+  const openInvoiceModal = (student: any) => {
+    const msg = `🍀 اسم الأسرة: ${student.student_name}\n🍀 اسم المعلم : ${student.teachers?.full_name || 'غير محدد'}\n🍀 عدد الحصص : ${student.sessions_count || 0} (شهري)\n🍀 مدة كل حصة : ${student.session_duration || 0} دقيقة\n🍀 سعر الساعه : ${student.hourly_rate || 0}\n🍀 تاريخ الاشتراك : ${student.subscription_date ? new Date(student.subscription_date).toLocaleDateString('en-GB') : 'غير محدد'}`;
+    setInvoiceMessage(msg);
+    setInvoiceStudent(student);
+  };
+
+  const generatePDF = () => {
+    if (!invoiceStudent) return;
+    const doc = new jsPDF();
+
+    const hours = (invoiceStudent.sessions_count * invoiceStudent.session_duration) / 60;
+    const total = hours * invoiceStudent.hourly_rate;
+
+    doc.setFontSize(22);
+    doc.setTextColor(197, 160, 89);
+    doc.text("Wahy Academy", 105, 20, { align: "center" });
+
+    doc.setFontSize(14);
+    doc.setTextColor(100, 100, 100);
+    doc.text("Educational Subscription Invoice", 105, 30, { align: "center" });
+
+    doc.setDrawColor(197, 160, 89);
+    doc.line(20, 35, 190, 35);
+
+    doc.setFontSize(12);
+    doc.setTextColor(0, 0, 0);
+
+    let y = 50;
+    doc.text(`Student Name: ${invoiceStudent.student_name}`, 20, y); y+=10;
+    doc.text(`Subscription Start Date: ${invoiceStudent.subscription_date ? new Date(invoiceStudent.subscription_date).toLocaleDateString('en-GB') : 'N/A'}`, 20, y); y+=10;
+    doc.text(`Invoice Duration: One month`, 20, y); y+=10;
+    doc.text(`Total Monthly Sessions: ${invoiceStudent.sessions_count || 0} sessions`, 20, y); y+=10;
+    doc.text(`Duration of Each Session: ${invoiceStudent.session_duration || 0} minutes`, 20, y); y+=7;
+    
+    doc.setFontSize(10);
+    doc.setTextColor(100, 100, 100);
+    doc.text(`(${hours.toFixed(1)} hours monthly)`, 25, y); y+=12;
+
+    doc.setFontSize(14);
+    doc.setTextColor(0, 0, 0);
+    doc.text(`Total Amount Due: $${total.toFixed(2)} USD`, 20, y);
+
+    doc.save(`Invoice_${invoiceStudent.student_name}.pdf`);
+    showToast('تم تحميل الفاتورة بنجاح! 📄', 'success');
   };
 
   return (
@@ -556,29 +607,28 @@ export default function Students() {
               </div>
             </div>
 
-            {/* 👈 اللوحة المالية للطالب المضافة في نموذج الإدخال */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-4 bg-[#0d1015]/50 p-4 rounded-lg border border-[#232936]">
               <div>
-                <label className="block text-[#C5A059] text-xs font-bold mb-2">الحصص (شهرياً)</label>
-                <input type="number" value={sessionsCount} onChange={e=>setSessionsCount(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">الحصص</label>
+                <input type="number" value={sessionsCount} onChange={e=>setSessionsCount(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
               </div>
               <div>
-                <label className="block text-[#C5A059] text-xs font-bold mb-2">المدة (دقيقة)</label>
-                <input type="number" value={sessionDuration} onChange={e=>setSessionDuration(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">المدة (د)</label>
+                <input type="number" value={sessionDuration} onChange={e=>setSessionDuration(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
               </div>
               <div>
-                <label className="block text-[#C5A059] text-xs font-bold mb-2">سعر الساعة</label>
-                <input type="number" step="0.5" value={hourlyRate} onChange={e=>setHourlyRate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
+                <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">السعر</label>
+                <input type="number" step="0.5" value={hourlyRate} onChange={e=>setHourlyRate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
               </div>
               <div>
-                <label className="block text-blue-400 text-xs font-bold mb-2">رصيد حصص متبقي</label>
-                <input type="number" step="0.5" value={remainingHours} onChange={e=>setRemainingHours(e.target.value)} className="w-full bg-[#0d1015] border border-blue-900/50 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-blue-500" dir="ltr" />
+                <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">تاريخ الاشتراك</label>
+                <input type="date" value={subscriptionDate} onChange={e=>setSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
               </div>
               <div>
-                <label className="block text-emerald-400 text-xs font-bold mb-2">حالة الدفع</label>
-                <select value={billingStatus} onChange={e=>setBillingStatus(e.target.value)} className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-3 py-2 rounded-lg text-sm outline-none focus:border-emerald-500">
-                  <option value="paid">خالص 🟢</option>
-                  <option value="unpaid">متأخر 🔴</option>
+                <label className="block text-emerald-400 text-[10px] sm:text-xs font-bold mb-2">الدفع</label>
+                <select value={billingStatus} onChange={e=>setBillingStatus(e.target.value)} className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-2 py-2 rounded-lg text-sm outline-none focus:border-emerald-500">
+                  <option value="paid">خالص</option>
+                  <option value="unpaid">متأخر</option>
                 </select>
               </div>
             </div>
@@ -624,9 +674,8 @@ export default function Students() {
               <option value="paused">🟠 متوقف</option>
               <option value="stopped">🔴 منسحب</option>
             </select>
-            {/* 👈 فلتر الدفع الجديد */}
             <select value={filterBilling} onChange={(e) => setFilterBilling(e.target.value)} disabled={showTrash} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1 sm:w-36 disabled:opacity-50">
-              <option value="all">حالة الدفع (الكل)</option>
+              <option value="all">حالة الدفع</option>
               <option value="paid">🟢 خالص</option>
               <option value="unpaid">🔴 متأخر</option>
             </select>
@@ -689,8 +738,6 @@ export default function Students() {
                     )}
                     {student.teachers?.full_name || 'غير محدد'}
                   </td>
-
-                  {/* 👈 عرض وتعديل سريع للماليات في الجدول */}
                   <td className="p-4 text-center whitespace-nowrap">
                     <div className="flex flex-col gap-1 items-center">
                       <select 
@@ -703,10 +750,8 @@ export default function Students() {
                         <option value="unpaid">متأخر 🔴</option>
                       </select>
                       <span className="text-[10px] text-gray-400 font-bold">السعر: {student.hourly_rate}</span>
-                      {student.remaining_hours > 0 && <span className="text-[10px] text-blue-400 font-bold bg-blue-900/20 px-1.5 py-0.5 rounded border border-blue-900/30">رصيد: {student.remaining_hours} س</span>}
                     </div>
                   </td>
-
                   <td className="p-4 text-center whitespace-nowrap">
                     <button onClick={() => openWhatsApp(student.family_group_link)} className="bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white px-3 py-1.5 rounded-lg transition-colors font-bold text-xs">
                       مراسلة 💬
@@ -732,13 +777,15 @@ export default function Students() {
                     <div className="flex justify-center items-center gap-2">
                       {!showTrash ? (
                         <>
-                          <button onClick={() => openEditModal(student)} title="تعديل بيانات الطالب" className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">✏️ تعديل</button>
+                          {/* 👈 زر الفاتورة الجديد */}
+                          <button onClick={() => openInvoiceModal(student)} title="إصدار فاتورة" className="bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white px-2.5 py-1.5 rounded-lg transition-colors font-bold text-xs">🧾 فاتورة</button>
+                          <button onClick={() => openEditModal(student)} title="تعديل بيانات الطالب" className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">✏️</button>
                           <button onClick={() => handleToggleDelete(student.id, false)} title="نقل لسلة المحذوفات" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">🗑️</button>
                         </>
                       ) : (
                         <>
-                          <button onClick={() => handleToggleDelete(student.id, true)} title="استرجاع الطالب" className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️ استرجاع</button>
-                          <button onClick={() => handleHardDeleteSingle(student.id)} title="حذف نهائي (لا يمكن الاسترجاع)" className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌ حذف نهائي</button>
+                          <button onClick={() => handleToggleDelete(student.id, true)} title="استرجاع الطالب" className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️</button>
+                          <button onClick={() => handleHardDeleteSingle(student.id)} title="حذف نهائي (لا يمكن الاسترجاع)" className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌</button>
                         </>
                       )}
                     </div>
@@ -854,7 +901,6 @@ export default function Students() {
                 </div>
               </div>
 
-              {/* 👈 اللوحة المالية في نافذة التعديل */}
               <div className="grid grid-cols-2 md:grid-cols-5 gap-4 bg-[#0d1015]/50 p-4 rounded-lg border border-[#232936]">
                 <div>
                   <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">الحصص</label>
@@ -869,8 +915,8 @@ export default function Students() {
                   <input type="number" step="0.5" value={editHourlyRate} onChange={e=>setEditHourlyRate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
                 </div>
                 <div>
-                  <label className="block text-blue-400 text-[10px] sm:text-xs font-bold mb-2">رصيد (ساعات)</label>
-                  <input type="number" step="0.5" value={editRemainingHours} onChange={e=>setEditRemainingHours(e.target.value)} className="w-full bg-[#0d1015] border border-blue-900/50 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-blue-500" dir="ltr" />
+                  <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">تاريخ الاشتراك</label>
+                  <input type="date" value={editSubscriptionDate} onChange={e=>setEditSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
                 </div>
                 <div>
                   <label className="block text-emerald-400 text-[10px] sm:text-xs font-bold mb-2">الدفع</label>
@@ -908,6 +954,32 @@ export default function Students() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* 👈 نافذة مصنع الفواتير (Invoice Modal) */}
+      {invoiceStudent && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+          <div className="bg-[#1b212b] border border-blue-900/50 rounded-2xl p-6 w-full max-w-lg shadow-[0_0_40px_rgba(59,130,246,0.2)]">
+            <div className="flex justify-between items-center mb-4 border-b border-[#232936] pb-3">
+              <h2 className="text-lg font-bold text-blue-400 flex items-center gap-2">🧾 إصدار فاتورة: {invoiceStudent.student_name}</h2>
+              <button onClick={() => setInvoiceStudent(null)} className="text-gray-400 hover:text-white">❌</button>
+            </div>
+            
+            <div className="mb-4">
+              <label className="block text-[#9BA5B5] text-xs font-bold mb-2">رسالة الواتساب (للحسابات):</label>
+              <textarea readOnly value={invoiceMessage} className="w-full h-40 bg-[#0d1015] border border-[#232936] rounded-lg p-4 text-white text-sm outline-none resize-none" dir="rtl" />
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3 mt-6">
+              <button onClick={() => { navigator.clipboard.writeText(invoiceMessage); showToast('تم نسخ الرسالة بنجاح!', 'success'); }} className="flex-1 bg-[#232936] hover:bg-[#323b4d] text-white font-bold py-3 rounded-lg text-sm transition-colors">
+                📋 نسخ الرسالة العربية
+              </button>
+              <button onClick={generatePDF} className="flex-1 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 font-bold py-3 rounded-lg text-sm transition-colors flex justify-center items-center gap-2">
+                ⬇️ تحميل PDF (إنجليزي)
+              </button>
+            </div>
           </div>
         </div>
       )}
