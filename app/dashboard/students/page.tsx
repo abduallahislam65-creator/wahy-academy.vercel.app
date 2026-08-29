@@ -23,6 +23,13 @@ const studentSchema = z.object({
     z.literal(''),
     z.string().url({ message: 'يجب إدخال رابط صحيح يبدأ بـ http أو https' })
   ]).optional(),
+  
+  // 👈 الإضافات المالية لحماية البيانات
+  sessionsCount: z.coerce.number().min(0).default(0),
+  sessionDuration: z.coerce.number().min(0).default(0),
+  hourlyRate: z.coerce.number().min(0).default(0),
+  remainingHours: z.coerce.number().default(0),
+  billingStatus: z.enum(['paid', 'unpaid']).default('paid'),
 });
 
 export default function Students() {
@@ -35,6 +42,7 @@ export default function Students() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterTeacher, setFilterTeacher] = useState('all');
+  const [filterBilling, setFilterBilling] = useState('all'); // 👈 فلتر الدفع الجديد
 
   const [currentPage, setCurrentPage] = useState(1);
   const ITEMS_PER_PAGE = 25;
@@ -47,6 +55,14 @@ export default function Students() {
   const [subjects, setSubjects] = useState('');
   const [teacherId, setTeacherId] = useState('');
   const [familyGroupLink, setFamilyGroupLink] = useState('');
+  
+  // 👈 حالات الإدخال المالي
+  const [sessionsCount, setSessionsCount] = useState('');
+  const [sessionDuration, setSessionDuration] = useState('30');
+  const [hourlyRate, setHourlyRate] = useState('');
+  const [remainingHours, setRemainingHours] = useState('0');
+  const [billingStatus, setBillingStatus] = useState('paid');
+  
   const [loading, setLoading] = useState(false);
   
   const [teacherSearch, setTeacherSearch] = useState('');
@@ -59,6 +75,14 @@ export default function Students() {
   const [editSubjects, setEditSubjects] = useState('');
   const [editTeacherId, setEditTeacherId] = useState('');
   const [editFamilyGroupLink, setEditFamilyGroupLink] = useState('');
+  
+  // 👈 حالات التعديل المالي
+  const [editSessionsCount, setEditSessionsCount] = useState('');
+  const [editSessionDuration, setEditSessionDuration] = useState('');
+  const [editHourlyRate, setEditHourlyRate] = useState('');
+  const [editRemainingHours, setEditRemainingHours] = useState('');
+  const [editBillingStatus, setEditBillingStatus] = useState('paid');
+
   const [editLoading, setEditLoading] = useState(false);
 
   const [editTeacherSearch, setEditTeacherSearch] = useState('');
@@ -93,7 +117,7 @@ export default function Students() {
   useEffect(() => {
     setCurrentPage(1);
     setSelectedStudents([]);
-  }, [searchQuery, filterStatus, filterTeacher, showTrash]);
+  }, [searchQuery, filterStatus, filterTeacher, filterBilling, showTrash]);
 
   useEffect(() => {
     if (teacherId && teachers.length > 0) {
@@ -130,8 +154,9 @@ export default function Students() {
     if (searchQuery) filtered = filtered.filter(s => s.student_name?.toLowerCase().includes(searchQuery.toLowerCase()));
     if (filterStatus !== 'all') filtered = filtered.filter(s => s.status === filterStatus);
     if (filterTeacher !== 'all') filtered = filtered.filter(s => s.teacher_id === filterTeacher);
+    if (filterBilling !== 'all') filtered = filtered.filter(s => s.billing_status === filterBilling); // 👈 تطبيق الفلتر المالي
     return filtered;
-  }, [students, searchQuery, filterStatus, filterTeacher]);
+  }, [students, searchQuery, filterStatus, filterTeacher, filterBilling]);
 
   const paginatedStudents = useMemo(() => {
     const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
@@ -211,11 +236,15 @@ export default function Students() {
       age,
       subjects,
       teacherId,
-      familyGroupLink: familyGroupLink.trim()
+      familyGroupLink: familyGroupLink.trim(),
+      sessionsCount,
+      sessionDuration,
+      hourlyRate,
+      remainingHours,
+      billingStatus
     });
 
     if (!validation.success) {
-      // 👈 تم التعديل هنا إلى issues بدلاً من errors
       showToast(validation.error.issues[0].message, 'error');
       setLoading(false);
       return;
@@ -231,6 +260,11 @@ export default function Students() {
       subjects: validatedData.subjects || '',
       teacher_id: validatedData.teacherId,
       family_group_link: validatedData.familyGroupLink || '',
+      sessions_count: validatedData.sessionsCount,
+      session_duration: validatedData.sessionDuration,
+      hourly_rate: validatedData.hourlyRate,
+      remaining_hours: validatedData.remainingHours,
+      billing_status: validatedData.billingStatus,
       status: 'active',
       is_deleted: false
     }]);
@@ -240,6 +274,7 @@ export default function Students() {
     } else {
       showToast('تم تسجيل الطالب بنجاح! 🎉', 'success');
       setFullName(''); setAge(''); setSubjects(''); setTeacherId(''); setTeacherSearch(''); setFamilyGroupLink('');
+      setSessionsCount(''); setHourlyRate(''); setRemainingHours('0');
       fetchStudents();
     }
     setLoading(false);
@@ -255,6 +290,17 @@ export default function Students() {
     }
   };
 
+  // 👈 دالة تحديث حالة الفاتورة من الجدول مباشرة
+  const handleUpdateBilling = async (studentId: string, newBilling: string) => {
+    const { error } = await supabase.from('students').update({ billing_status: newBilling }).eq('id', studentId);
+    if (!error) {
+      showToast('تم تحديث حالة الفاتورة.', 'success');
+      fetchStudents();
+    } else {
+      showToast('حدث خطأ.', 'error');
+    }
+  };
+
   const openEditModal = (student: any) => {
     setEditingStudent(student);
     setEditFullName(student.student_name || ''); 
@@ -262,6 +308,11 @@ export default function Students() {
     setEditSubjects(student.subjects || '');
     setEditTeacherId(student.teacher_id || '');
     setEditFamilyGroupLink(student.family_group_link || '');
+    setEditSessionsCount(student.sessions_count?.toString() || '0');
+    setEditSessionDuration(student.session_duration?.toString() || '30');
+    setEditHourlyRate(student.hourly_rate?.toString() || '0');
+    setEditRemainingHours(student.remaining_hours?.toString() || '0');
+    setEditBillingStatus(student.billing_status || 'paid');
     
     if (student.teacher_id) {
       const selected = teachers.find(t => t.id === student.teacher_id);
@@ -281,11 +332,15 @@ export default function Students() {
       age: editAge,
       subjects: editSubjects,
       teacherId: editTeacherId,
-      familyGroupLink: editFamilyGroupLink.trim()
+      familyGroupLink: editFamilyGroupLink.trim(),
+      sessionsCount: editSessionsCount,
+      sessionDuration: editSessionDuration,
+      hourlyRate: editHourlyRate,
+      remainingHours: editRemainingHours,
+      billingStatus: editBillingStatus
     });
 
     if (!validation.success) {
-      // 👈 تم التعديل هنا إلى issues
       showToast(validation.error.issues[0].message, 'error');
       setEditLoading(false);
       return;
@@ -301,7 +356,12 @@ export default function Students() {
         age: validatedData.age || '',
         subjects: validatedData.subjects || '',
         teacher_id: validatedData.teacherId,
-        family_group_link: validatedData.familyGroupLink || ''
+        family_group_link: validatedData.familyGroupLink || '',
+        sessions_count: validatedData.sessionsCount,
+        session_duration: validatedData.sessionDuration,
+        hourly_rate: validatedData.hourlyRate,
+        remaining_hours: validatedData.remainingHours,
+        billing_status: validatedData.billingStatus
       })
       .eq('id', editingStudent.id);
 
@@ -438,62 +498,92 @@ export default function Students() {
           <h2 className="text-base sm:text-lg font-bold text-white mb-4 flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-[#C5A059]"></span> تسجيل طالب جديد (إدخال يدوي)
           </h2>
-          <form onSubmit={handleAddStudent} className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
-            <div className="col-span-1 md:col-span-2">
-              <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم الطالب / الأسرة</label>
-              <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="مثال: عائلة محمد" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" required />
-            </div>
-            <div className="col-span-1">
-              <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">الأعمار</label>
-              <input type="text" value={age} onChange={(e) => setAge(e.target.value)} placeholder="مثال: 9, 12" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
-            </div>
-            <div className="col-span-1">
-              <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المسار / المواد</label>
-              <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} placeholder="مثال: قرآن" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
-            </div>
-            
-            <div className="col-span-1 md:col-span-2 relative" ref={dropdownRef}>
-              <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم</label>
-              <input
-                type="text"
-                value={teacherSearch}
-                onChange={(e) => {
-                  setTeacherSearch(e.target.value);
-                  setTeacherId('');
-                  setIsTeacherDropdownOpen(true);
-                }}
-                onFocus={() => setIsTeacherDropdownOpen(true)}
-                placeholder="ابحث عن معلم..."
-                className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
-                required
-              />
-              {isTeacherDropdownOpen && filteredTeachersCombobox.length > 0 && (
-                <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
-                  {filteredTeachersCombobox.map((t) => (
-                    <li
-                      key={t.id}
-                      onClick={() => {
-                        setTeacherId(t.id);
-                        setTeacherSearch(t.full_name);
-                        setIsTeacherDropdownOpen(false);
-                      }}
-                      className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center gap-2"
-                    >
-                      <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
-                        {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
-                      </span>
-                      {t.full_name}
-                    </li>
-                  ))}
-                </ul>
-              )}
+          <form onSubmit={handleAddStudent} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+              <div className="col-span-1 md:col-span-2">
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم الطالب / الأسرة</label>
+                <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="مثال: عائلة محمد" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" required />
+              </div>
+              <div className="col-span-1">
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">الأعمار</label>
+                <input type="text" value={age} onChange={(e) => setAge(e.target.value)} placeholder="مثال: 9, 12" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+              </div>
+              <div className="col-span-1">
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المسار / المواد</label>
+                <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} placeholder="مثال: قرآن" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+              </div>
+              
+              <div className="col-span-1 md:col-span-2 relative" ref={dropdownRef}>
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم</label>
+                <input
+                  type="text"
+                  value={teacherSearch}
+                  onChange={(e) => {
+                    setTeacherSearch(e.target.value);
+                    setTeacherId('');
+                    setIsTeacherDropdownOpen(true);
+                  }}
+                  onFocus={() => setIsTeacherDropdownOpen(true)}
+                  placeholder="ابحث عن معلم..."
+                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
+                  required
+                />
+                {isTeacherDropdownOpen && filteredTeachersCombobox.length > 0 && (
+                  <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
+                    {filteredTeachersCombobox.map((t) => (
+                      <li
+                        key={t.id}
+                        onClick={() => {
+                          setTeacherId(t.id);
+                          setTeacherSearch(t.full_name);
+                          setIsTeacherDropdownOpen(false);
+                        }}
+                        className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center gap-2"
+                      >
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                          {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                        </span>
+                        {t.full_name}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="col-span-1 md:col-span-2">
+                <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">رابط جروب الأسرة (WhatsApp)</label>
+                <input type="url" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
+              </div>
             </div>
 
-            <div className="col-span-1 md:col-span-2">
-              <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">رابط جروب الأسرة (WhatsApp)</label>
-              <input type="url" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
+            {/* 👈 اللوحة المالية للطالب المضافة في نموذج الإدخال */}
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4 bg-[#0d1015]/50 p-4 rounded-lg border border-[#232936]">
+              <div>
+                <label className="block text-[#C5A059] text-xs font-bold mb-2">الحصص (شهرياً)</label>
+                <input type="number" value={sessionsCount} onChange={e=>setSessionsCount(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+              </div>
+              <div>
+                <label className="block text-[#C5A059] text-xs font-bold mb-2">المدة (دقيقة)</label>
+                <input type="number" value={sessionDuration} onChange={e=>setSessionDuration(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+              </div>
+              <div>
+                <label className="block text-[#C5A059] text-xs font-bold mb-2">سعر الساعة</label>
+                <input type="number" step="0.5" value={hourlyRate} onChange={e=>setHourlyRate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
+              </div>
+              <div>
+                <label className="block text-blue-400 text-xs font-bold mb-2">رصيد حصص متبقي</label>
+                <input type="number" step="0.5" value={remainingHours} onChange={e=>setRemainingHours(e.target.value)} className="w-full bg-[#0d1015] border border-blue-900/50 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-blue-500" dir="ltr" />
+              </div>
+              <div>
+                <label className="block text-emerald-400 text-xs font-bold mb-2">حالة الدفع</label>
+                <select value={billingStatus} onChange={e=>setBillingStatus(e.target.value)} className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-3 py-2 rounded-lg text-sm outline-none focus:border-emerald-500">
+                  <option value="paid">خالص 🟢</option>
+                  <option value="unpaid">متأخر 🔴</option>
+                </select>
+              </div>
             </div>
-            <div className="col-span-1 md:col-span-4 mt-2">
+
+            <div className="mt-2">
               <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-[#C5A059] to-[#D4AF37] hover:from-[#D4AF37] hover:to-[#C5A059] text-[#12151c] font-bold px-4 py-3 rounded-lg flex items-center justify-center gap-2 text-sm sm:text-base">
                 <span>➕</span> تسجيل الطالب في النظام
               </button>
@@ -507,9 +597,9 @@ export default function Students() {
           <h3 className="text-sm font-bold text-[#9BA5B5] flex items-center gap-2">
             <span className="text-lg">🎛️</span> أدوات الفلترة والبحث
           </h3>
-          {(searchQuery || filterStatus !== 'all' || filterTeacher !== 'all') && (
+          {(searchQuery || filterStatus !== 'all' || filterTeacher !== 'all' || filterBilling !== 'all') && (
             <button 
-              onClick={() => { setSearchQuery(''); setFilterStatus('all'); setFilterTeacher('all'); }} 
+              onClick={() => { setSearchQuery(''); setFilterStatus('all'); setFilterTeacher('all'); setFilterBilling('all'); }} 
               className="text-xs bg-red-900/20 text-red-400 hover:bg-red-600 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors"
             >
               ❌ مسح الفلاتر
@@ -528,11 +618,17 @@ export default function Students() {
             />
           </div>
           <div className="flex flex-col sm:flex-row gap-3 w-full lg:w-auto">
-            <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} disabled={showTrash} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1 sm:w-36 disabled:opacity-50">
+            <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} disabled={showTrash} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1 sm:w-32 disabled:opacity-50">
               <option value="all">كل الحالات</option>
               <option value="active">🟢 نشط</option>
               <option value="paused">🟠 متوقف</option>
               <option value="stopped">🔴 منسحب</option>
+            </select>
+            {/* 👈 فلتر الدفع الجديد */}
+            <select value={filterBilling} onChange={(e) => setFilterBilling(e.target.value)} disabled={showTrash} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1 sm:w-36 disabled:opacity-50">
+              <option value="all">حالة الدفع (الكل)</option>
+              <option value="paid">🟢 خالص</option>
+              <option value="unpaid">🔴 متأخر</option>
             </select>
             <select value={filterTeacher} onChange={(e) => setFilterTeacher(e.target.value)} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1 sm:w-48">
               <option value="all">👨‍🏫 كل المعلمين</option>
@@ -549,7 +645,7 @@ export default function Students() {
           </h3>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-right min-w-[750px] text-xs sm:text-sm">
+          <table className="w-full text-right min-w-[900px] text-xs sm:text-sm">
             <thead className="bg-[#0d1015] text-[#6B7A90]">
               <tr>
                 <th className="p-4 w-12 text-center">
@@ -562,6 +658,7 @@ export default function Students() {
                 </th>
                 <th className="p-4">الطالب / الأسرة</th>
                 <th className="p-4">المعلم</th>
+                <th className="p-4 text-center">الماليات والدفع</th>
                 <th className="p-4 text-center">التواصل</th>
                 <th className="p-4 text-center">الحالة</th>
                 <th className="p-4 text-center">الإجراءات</th>
@@ -592,6 +689,24 @@ export default function Students() {
                     )}
                     {student.teachers?.full_name || 'غير محدد'}
                   </td>
+
+                  {/* 👈 عرض وتعديل سريع للماليات في الجدول */}
+                  <td className="p-4 text-center whitespace-nowrap">
+                    <div className="flex flex-col gap-1 items-center">
+                      <select 
+                        value={student.billing_status} 
+                        onChange={(e) => handleUpdateBilling(student.id, e.target.value)} 
+                        disabled={showTrash} 
+                        className={`px-2 py-1 rounded text-[10px] font-bold outline-none cursor-pointer border ${student.billing_status === 'paid' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : 'bg-red-900/40 text-red-400 border-red-900/50'}`}
+                      >
+                        <option value="paid">خالص 🟢</option>
+                        <option value="unpaid">متأخر 🔴</option>
+                      </select>
+                      <span className="text-[10px] text-gray-400 font-bold">السعر: {student.hourly_rate}</span>
+                      {student.remaining_hours > 0 && <span className="text-[10px] text-blue-400 font-bold bg-blue-900/20 px-1.5 py-0.5 rounded border border-blue-900/30">رصيد: {student.remaining_hours} س</span>}
+                    </div>
+                  </td>
+
                   <td className="p-4 text-center whitespace-nowrap">
                     <button onClick={() => openWhatsApp(student.family_group_link)} className="bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white px-3 py-1.5 rounded-lg transition-colors font-bold text-xs">
                       مراسلة 💬
@@ -664,23 +779,23 @@ export default function Students() {
 
       {editingStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
-          <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto">
+          <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-2xl shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto">
             <h2 className="text-lg font-bold text-[#C5A059] mb-4 flex items-center gap-2">
-              ✏️ تعديل بيانات الطالب
+              ✏️ تعديل بيانات الطالب والماليات
             </h2>
             <form onSubmit={handleUpdateStudent} className="space-y-4">
-              <div>
-                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم الطالب / الأسرة</label>
-                <input 
-                  type="text" 
-                  value={editFullName} 
-                  onChange={(e) => setEditFullName(e.target.value)} 
-                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
-                  required 
-                />
-              </div>
-              <div className="flex gap-4">
-                <div className="w-1/2">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم الطالب / الأسرة</label>
+                  <input 
+                    type="text" 
+                    value={editFullName} 
+                    onChange={(e) => setEditFullName(e.target.value)} 
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
+                    required 
+                  />
+                </div>
+                <div>
                   <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">الأعمار</label>
                   <input 
                     type="text" 
@@ -689,7 +804,10 @@ export default function Students() {
                     className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
                   />
                 </div>
-                <div className="w-1/2">
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
                   <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المواد</label>
                   <input 
                     type="text" 
@@ -698,43 +816,69 @@ export default function Students() {
                     className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
                   />
                 </div>
+                <div className="relative" ref={editDropdownRef}>
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تغيير المعلم</label>
+                  <input
+                    type="text"
+                    value={editTeacherSearch}
+                    onChange={(e) => {
+                      setTeacherSearch(e.target.value);
+                      setEditTeacherId('');
+                      setIsEditTeacherDropdownOpen(true);
+                    }}
+                    onFocus={() => setIsEditTeacherDropdownOpen(true)}
+                    placeholder="ابحث عن معلم..."
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
+                    required
+                  />
+                  {isEditTeacherDropdownOpen && filteredEditTeachersCombobox.length > 0 && (
+                    <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
+                      {filteredEditTeachersCombobox.map((t) => (
+                        <li
+                          key={t.id}
+                          onClick={() => {
+                            setEditTeacherId(t.id);
+                            setEditTeacherSearch(t.full_name);
+                            setIsEditTeacherDropdownOpen(false);
+                          }}
+                          className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center gap-2"
+                        >
+                          <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                            {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                          </span>
+                          {t.full_name}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </div>
-              
-              <div className="relative" ref={editDropdownRef}>
-                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تغيير المعلم</label>
-                <input
-                  type="text"
-                  value={editTeacherSearch}
-                  onChange={(e) => {
-                    setTeacherSearch(e.target.value);
-                    setEditTeacherId('');
-                    setIsEditTeacherDropdownOpen(true);
-                  }}
-                  onFocus={() => setIsEditTeacherDropdownOpen(true)}
-                  placeholder="ابحث عن معلم..."
-                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
-                  required
-                />
-                {isEditTeacherDropdownOpen && filteredEditTeachersCombobox.length > 0 && (
-                  <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
-                    {filteredEditTeachersCombobox.map((t) => (
-                      <li
-                        key={t.id}
-                        onClick={() => {
-                          setEditTeacherId(t.id);
-                          setEditTeacherSearch(t.full_name);
-                          setIsEditTeacherDropdownOpen(false);
-                        }}
-                        className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center gap-2"
-                      >
-                        <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
-                          {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
-                        </span>
-                        {t.full_name}
-                      </li>
-                    ))}
-                  </ul>
-                )}
+
+              {/* 👈 اللوحة المالية في نافذة التعديل */}
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-4 bg-[#0d1015]/50 p-4 rounded-lg border border-[#232936]">
+                <div>
+                  <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">الحصص</label>
+                  <input type="number" value={editSessionsCount} onChange={e=>setEditSessionsCount(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                </div>
+                <div>
+                  <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">المدة (دقيقة)</label>
+                  <input type="number" value={editSessionDuration} onChange={e=>setEditSessionDuration(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                </div>
+                <div>
+                  <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">السعر</label>
+                  <input type="number" step="0.5" value={editHourlyRate} onChange={e=>setEditHourlyRate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
+                </div>
+                <div>
+                  <label className="block text-blue-400 text-[10px] sm:text-xs font-bold mb-2">رصيد (ساعات)</label>
+                  <input type="number" step="0.5" value={editRemainingHours} onChange={e=>setEditRemainingHours(e.target.value)} className="w-full bg-[#0d1015] border border-blue-900/50 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-blue-500" dir="ltr" />
+                </div>
+                <div>
+                  <label className="block text-emerald-400 text-[10px] sm:text-xs font-bold mb-2">الدفع</label>
+                  <select value={editBillingStatus} onChange={e=>setEditBillingStatus(e.target.value)} className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-2 py-2 rounded-lg text-sm outline-none focus:border-emerald-500">
+                    <option value="paid">خالص</option>
+                    <option value="unpaid">متأخر</option>
+                  </select>
+                </div>
               </div>
 
               <div>
