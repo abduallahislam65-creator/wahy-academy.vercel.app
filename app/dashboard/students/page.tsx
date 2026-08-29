@@ -4,7 +4,6 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import jsPDF from 'jspdf'; // 👈 استدعاء مكتبة الـ PDF
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || '',
@@ -25,7 +24,6 @@ const studentSchema = z.object({
     z.string().url({ message: 'يجب إدخال رابط صحيح يبدأ بـ http أو https' })
   ]).optional(),
   
-  // 👈 الإضافات المالية لحماية البيانات (تم استبدال الرصيد بتاريخ الاشتراك)
   sessionsCount: z.coerce.number().min(0).default(0),
   sessionDuration: z.coerce.number().min(0).default(0),
   hourlyRate: z.coerce.number().min(0).default(0),
@@ -57,7 +55,6 @@ export default function Students() {
   const [teacherId, setTeacherId] = useState('');
   const [familyGroupLink, setFamilyGroupLink] = useState('');
   
-  // 👈 حالات الإدخال المالي
   const [sessionsCount, setSessionsCount] = useState('');
   const [sessionDuration, setSessionDuration] = useState('30');
   const [hourlyRate, setHourlyRate] = useState('');
@@ -77,7 +74,6 @@ export default function Students() {
   const [editTeacherId, setEditTeacherId] = useState('');
   const [editFamilyGroupLink, setEditFamilyGroupLink] = useState('');
   
-  // 👈 حالات التعديل المالي
   const [editSessionsCount, setEditSessionsCount] = useState('');
   const [editSessionDuration, setEditSessionDuration] = useState('');
   const [editHourlyRate, setEditHourlyRate] = useState('');
@@ -86,7 +82,6 @@ export default function Students() {
 
   const [editLoading, setEditLoading] = useState(false);
 
-  // 👈 حالات نافذة الفاتورة
   const [invoiceStudent, setInvoiceStudent] = useState<any | null>(null);
   const [invoiceMessage, setInvoiceMessage] = useState('');
 
@@ -434,56 +429,80 @@ export default function Students() {
     }
   };
 
-  // 👈 دالة توليد الفاتورة والرسالة
   const openInvoiceModal = (student: any) => {
     const msg = `🍀 اسم الأسرة: ${student.student_name}\n🍀 اسم المعلم : ${student.teachers?.full_name || 'غير محدد'}\n🍀 عدد الحصص : ${student.sessions_count || 0} (شهري)\n🍀 مدة كل حصة : ${student.session_duration || 0} دقيقة\n🍀 سعر الساعه : ${student.hourly_rate || 0}\n🍀 تاريخ الاشتراك : ${student.subscription_date ? new Date(student.subscription_date).toLocaleDateString('en-GB') : 'غير محدد'}`;
     setInvoiceMessage(msg);
     setInvoiceStudent(student);
   };
 
+  // 👈 توليد فواتير PDF احترافية مباشرة عبر المتصفح بدون مكتبات خارجية
   const generatePDF = () => {
     if (!invoiceStudent) return;
-    const doc = new jsPDF();
-
     const hours = (invoiceStudent.sessions_count * invoiceStudent.session_duration) / 60;
     const total = hours * invoiceStudent.hourly_rate;
 
-    doc.setFontSize(22);
-    doc.setTextColor(197, 160, 89);
-    doc.text("Wahy Academy", 105, 20, { align: "center" });
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      showToast('يرجى السماح بفتح النوافذ المنبثقة لطباعة الفاتورة', 'error');
+      return;
+    }
 
-    doc.setFontSize(14);
-    doc.setTextColor(100, 100, 100);
-    doc.text("Educational Subscription Invoice", 105, 30, { align: "center" });
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html lang="en" dir="ltr">
+      <head>
+        <meta charset="UTF-8">
+        <title>Invoice - ${invoiceStudent.student_name}</title>
+        <style>
+          body { font-family: Arial, sans-serif; padding: 40px; color: #333; max-width: 800px; margin: auto; }
+          .header { text-align: center; border-bottom: 2px solid #C5A059; padding-bottom: 20px; margin-bottom: 30px; }
+          .header h1 { color: #C5A059; margin: 0; font-size: 28px; }
+          .header p { color: #666; margin: 5px 0 0; font-size: 14px; }
+          .details { margin-bottom: 30px; }
+          .details table { width: 100%; border-collapse: collapse; }
+          .details th, .details td { padding: 12px; border-bottom: 1px solid #ddd; text-align: left; font-size: 14px; }
+          .details th { background-color: #f9f9f9; color: #444; }
+          .total { text-align: right; font-size: 18px; font-weight: bold; margin-top: 30px; color: #12151c; }
+          .footer { text-align: center; margin-top: 50px; font-size: 12px; color: #888; border-top: 1px solid #eee; padding-top: 20px; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <h1>Wahy Academy</h1>
+          <p>Educational Subscription Invoice</p>
+        </div>
+        <div class="details">
+          <table>
+            <tr><th>Description</th><th>Details</th></tr>
+            <tr><td>Student Name</td><td><b>${invoiceStudent.student_name}</b></td></tr>
+            <tr><td>Teacher Name</td><td>${invoiceStudent.teachers?.full_name || 'N/A'}</td></tr>
+            <tr><td>Subscription Start Date</td><td>${invoiceStudent.subscription_date ? new Date(invoiceStudent.subscription_date).toLocaleDateString('en-GB') : 'N/A'}</td></tr>
+            <tr><td>Invoice Duration</td><td>One Month</td></tr>
+            <tr><td>Total Monthly Sessions</td><td>${invoiceStudent.sessions_count || 0} sessions</td></tr>
+            <tr><td>Duration of Each Session</td><td>${invoiceStudent.session_duration || 0} minutes (${hours.toFixed(1)} hours total)</td></tr>
+            <tr><td>Hourly Rate</td><td>$${invoiceStudent.hourly_rate || 0} USD</td></tr>
+          </table>
+        </div>
+        <div class="total">
+          Total Amount Due: $${total.toFixed(2)} USD
+        </div>
+        <div class="footer">
+          <p>Thank you for choosing Wahy Academy. Jazakumullahu khairan!</p>
+        </div>
+        <script>
+          window.onload = function() { window.print(); }
+        </script>
+      </body>
+      </html>
+    `;
 
-    doc.setDrawColor(197, 160, 89);
-    doc.line(20, 35, 190, 35);
-
-    doc.setFontSize(12);
-    doc.setTextColor(0, 0, 0);
-
-    let y = 50;
-    doc.text(`Student Name: ${invoiceStudent.student_name}`, 20, y); y+=10;
-    doc.text(`Subscription Start Date: ${invoiceStudent.subscription_date ? new Date(invoiceStudent.subscription_date).toLocaleDateString('en-GB') : 'N/A'}`, 20, y); y+=10;
-    doc.text(`Invoice Duration: One month`, 20, y); y+=10;
-    doc.text(`Total Monthly Sessions: ${invoiceStudent.sessions_count || 0} sessions`, 20, y); y+=10;
-    doc.text(`Duration of Each Session: ${invoiceStudent.session_duration || 0} minutes`, 20, y); y+=7;
-    
-    doc.setFontSize(10);
-    doc.setTextColor(100, 100, 100);
-    doc.text(`(${hours.toFixed(1)} hours monthly)`, 25, y); y+=12;
-
-    doc.setFontSize(14);
-    doc.setTextColor(0, 0, 0);
-    doc.text(`Total Amount Due: $${total.toFixed(2)} USD`, 20, y);
-
-    doc.save(`Invoice_${invoiceStudent.student_name}.pdf`);
-    showToast('تم تحميل الفاتورة بنجاح! 📄', 'success');
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
+    showToast('جاري تحضير الفاتورة للطباعة أو الحفظ PDF 📄', 'success');
   };
 
   return (
     <div className="space-y-6 pb-24">
-      
       {toast.msg && (
         <div className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-full shadow-2xl font-bold text-sm flex items-center gap-2 ${toast.type === 'success' ? 'bg-emerald-500 text-white border border-emerald-400' : 'bg-red-500 text-white border border-red-400'}`}>
           <span>{toast.type === 'success' ? '✅' : '⚠️'}</span> {toast.msg}
@@ -495,7 +514,6 @@ export default function Students() {
           <span className="bg-[#C5A059] text-[#12151c] font-bold px-3 py-1.5 rounded-lg text-sm">
             {selectedStudents.length} محدد
           </span>
-          
           {!showTrash ? (
             <div className="flex gap-2">
               <button disabled={bulkLoading} onClick={() => handleBulkStatusUpdate('active')} className="bg-emerald-900/40 text-emerald-400 hover:bg-emerald-600 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors border border-emerald-900/50">نشط 🟢</button>
@@ -523,22 +541,11 @@ export default function Students() {
         </div>
         <div className="flex gap-2">
           {showTrash && students.length > 0 && (
-            <button
-              onClick={handleEmptyTrash}
-              disabled={bulkLoading}
-              className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2"
-            >
+            <button onClick={handleEmptyTrash} disabled={bulkLoading} className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2">
               <span>🧨 تنظيف السلة</span>
             </button>
           )}
-          <button
-            onClick={() => setShowTrash(!showTrash)}
-            className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${
-              showTrash 
-                ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' 
-                : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'
-            }`}
-          >
+          <button onClick={() => setShowTrash(!showTrash)} className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${showTrash ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'}`}>
             <span>{showTrash ? '🎓 عرض الطلاب النشطين' : '🗑️ سلة المحذوفات'}</span>
           </button>
         </div>
@@ -607,29 +614,22 @@ export default function Students() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-4 bg-[#0d1015]/50 p-4 rounded-lg border border-[#232936]">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 bg-[#0d1015]/50 p-4 rounded-lg border border-[#232936]">
               <div>
-                <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">الحصص</label>
-                <input type="number" value={sessionsCount} onChange={e=>setSessionsCount(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                <label className="block text-[#C5A059] text-xs font-bold mb-2">الحصص</label>
+                <input type="number" value={sessionsCount} onChange={e=>setSessionsCount(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
               </div>
               <div>
-                <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">المدة (د)</label>
-                <input type="number" value={sessionDuration} onChange={e=>setSessionDuration(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                <label className="block text-[#C5A059] text-xs font-bold mb-2">المدة (د)</label>
+                <input type="number" value={sessionDuration} onChange={e=>setSessionDuration(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
               </div>
               <div>
-                <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">السعر</label>
-                <input type="number" step="0.5" value={hourlyRate} onChange={e=>setHourlyRate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
+                <label className="block text-[#C5A059] text-xs font-bold mb-2">سعر الساعة</label>
+                <input type="number" step="0.5" value={hourlyRate} onChange={e=>setHourlyRate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
               </div>
               <div>
-                <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">تاريخ الاشتراك</label>
-                <input type="date" value={subscriptionDate} onChange={e=>setSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
-              </div>
-              <div>
-                <label className="block text-emerald-400 text-[10px] sm:text-xs font-bold mb-2">الدفع</label>
-                <select value={billingStatus} onChange={e=>setBillingStatus(e.target.value)} className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-2 py-2 rounded-lg text-sm outline-none focus:border-emerald-500">
-                  <option value="paid">خالص</option>
-                  <option value="unpaid">متأخر</option>
-                </select>
+                <label className="block text-[#C5A059] text-xs font-bold mb-2">تاريخ الاشتراك</label>
+                <input type="date" value={subscriptionDate} onChange={e=>setSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
               </div>
             </div>
 
@@ -648,10 +648,7 @@ export default function Students() {
             <span className="text-lg">🎛️</span> أدوات الفلترة والبحث
           </h3>
           {(searchQuery || filterStatus !== 'all' || filterTeacher !== 'all' || filterBilling !== 'all') && (
-            <button 
-              onClick={() => { setSearchQuery(''); setFilterStatus('all'); setFilterTeacher('all'); setFilterBilling('all'); }} 
-              className="text-xs bg-red-900/20 text-red-400 hover:bg-red-600 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors"
-            >
+            <button onClick={() => { setSearchQuery(''); setFilterStatus('all'); setFilterTeacher('all'); setFilterBilling('all'); }} className="text-xs bg-red-900/20 text-red-400 hover:bg-red-600 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors">
               ❌ مسح الفلاتر
             </button>
           )}
@@ -659,13 +656,7 @@ export default function Students() {
         <div className="flex flex-col lg:flex-row items-center gap-3">
           <div className="flex-1 w-full flex items-center gap-3 bg-[#0d1015] border border-[#232936] px-4 py-2.5 rounded-lg focus-within:border-[#C5A059] transition-colors">
             <span className="text-lg">🔍</span>
-            <input 
-              type="text" 
-              value={searchQuery} 
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث باسم الطالب أو الأسرة..." 
-              className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
-            />
+            <input type="text" value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="ابحث باسم الطالب أو الأسرة..." className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500" />
           </div>
           <div className="flex flex-col sm:flex-row gap-3 w-full lg:w-auto">
             <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} disabled={showTrash} className="bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-[#C5A059] flex-1 sm:w-32 disabled:opacity-50">
@@ -698,12 +689,7 @@ export default function Students() {
             <thead className="bg-[#0d1015] text-[#6B7A90]">
               <tr>
                 <th className="p-4 w-12 text-center">
-                  <input 
-                    type="checkbox" 
-                    onChange={handleSelectAll} 
-                    checked={selectedStudents.length === paginatedStudents.length && paginatedStudents.length > 0}
-                    className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer"
-                  />
+                  <input type="checkbox" onChange={handleSelectAll} checked={selectedStudents.length === paginatedStudents.length && paginatedStudents.length > 0} className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" />
                 </th>
                 <th className="p-4">الطالب / الأسرة</th>
                 <th className="p-4">المعلم</th>
@@ -717,12 +703,7 @@ export default function Students() {
               {paginatedStudents.map((student) => (
                 <tr key={student.id} className={`hover:bg-[#1b212b]/50 ${student.status === 'stopped' ? 'opacity-60 grayscale' : ''} ${selectedStudents.includes(student.id) ? 'bg-[#C5A059]/10' : ''}`}>
                   <td className="p-4 text-center">
-                    <input 
-                      type="checkbox" 
-                      checked={selectedStudents.includes(student.id)}
-                      onChange={() => handleSelectStudent(student.id)}
-                      className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer"
-                    />
+                    <input type="checkbox" checked={selectedStudents.includes(student.id)} onChange={() => handleSelectStudent(student.id)} className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" />
                   </td>
                   <td className="p-4 cursor-pointer" onClick={() => handleSelectStudent(student.id)}>
                     <div className="font-bold text-white whitespace-nowrap">{student.student_name || 'بدون اسم'}</div>
@@ -740,12 +721,7 @@ export default function Students() {
                   </td>
                   <td className="p-4 text-center whitespace-nowrap">
                     <div className="flex flex-col gap-1 items-center">
-                      <select 
-                        value={student.billing_status} 
-                        onChange={(e) => handleUpdateBilling(student.id, e.target.value)} 
-                        disabled={showTrash} 
-                        className={`px-2 py-1 rounded text-[10px] font-bold outline-none cursor-pointer border ${student.billing_status === 'paid' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : 'bg-red-900/40 text-red-400 border-red-900/50'}`}
-                      >
+                      <select value={student.billing_status} onChange={(e) => handleUpdateBilling(student.id, e.target.value)} disabled={showTrash} className={`px-2 py-1 rounded text-[10px] font-bold outline-none cursor-pointer border ${student.billing_status === 'paid' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : 'bg-red-900/40 text-red-400 border-red-900/50'}`}>
                         <option value="paid">خالص 🟢</option>
                         <option value="unpaid">متأخر 🔴</option>
                       </select>
@@ -758,16 +734,7 @@ export default function Students() {
                     </button>
                   </td>
                   <td className="p-4 text-center whitespace-nowrap">
-                    <select 
-                      value={student.status} 
-                      onChange={(e) => handleUpdateStatus(student.id, e.target.value)}
-                      disabled={showTrash}
-                      className={`px-2 py-1.5 rounded-lg text-xs font-bold outline-none cursor-pointer border ${
-                        student.status === 'active' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : 
-                        student.status === 'paused' ? 'bg-orange-900/40 text-orange-400 border-orange-900/50' : 
-                        'bg-red-900/40 text-red-400 border-red-900/50'
-                      }`}
-                    >
+                    <select value={student.status} onChange={(e) => handleUpdateStatus(student.id, e.target.value)} disabled={showTrash} className={`px-2 py-1.5 rounded-lg text-xs font-bold outline-none cursor-pointer border ${student.status === 'active' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : student.status === 'paused' ? 'bg-orange-900/40 text-orange-400 border-orange-900/50' : 'bg-red-900/40 text-red-400 border-red-900/50'}`}>
                       <option value="active">نشط 🟢</option>
                       <option value="paused">متوقف 🟠</option>
                       <option value="stopped">منسحب 🔴</option>
@@ -777,7 +744,6 @@ export default function Students() {
                     <div className="flex justify-center items-center gap-2">
                       {!showTrash ? (
                         <>
-                          {/* 👈 زر الفاتورة الجديد */}
                           <button onClick={() => openInvoiceModal(student)} title="إصدار فاتورة" className="bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white px-2.5 py-1.5 rounded-lg transition-colors font-bold text-xs">🧾 فاتورة</button>
                           <button onClick={() => openEditModal(student)} title="تعديل بيانات الطالب" className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">✏️</button>
                           <button onClick={() => handleToggleDelete(student.id, false)} title="نقل لسلة المحذوفات" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">🗑️</button>
@@ -785,7 +751,7 @@ export default function Students() {
                       ) : (
                         <>
                           <button onClick={() => handleToggleDelete(student.id, true)} title="استرجاع الطالب" className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️</button>
-                          <button onClick={() => handleHardDeleteSingle(student.id)} title="حذف نهائي (لا يمكن الاسترجاع)" className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌</button>
+                          <button onClick={() => handleHardDeleteSingle(student.id)} title="حذف نهائي" className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌</button>
                         </>
                       )}
                     </div>
@@ -803,23 +769,9 @@ export default function Students() {
         
         {totalPages > 1 && (
           <div className="p-4 border-t border-[#232936] flex justify-between items-center bg-[#0d1015]">
-            <button 
-              onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-              disabled={currentPage === 1}
-              className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
-            >
-              السابق
-            </button>
-            <span className="text-sm font-bold text-[#9BA5B5]">
-              صفحة {currentPage} من {totalPages}
-            </span>
-            <button 
-              onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-              disabled={currentPage === totalPages}
-              className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
-            >
-              التالي
-            </button>
+            <button onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))} disabled={currentPage === 1} className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors">السابق</button>
+            <span className="text-sm font-bold text-[#9BA5B5]">صفحة {currentPage} من {totalPages}</span>
+            <button onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))} disabled={currentPage === totalPages} className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors">التالي</button>
           </div>
         )}
       </div>
@@ -834,34 +786,18 @@ export default function Students() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم الطالب / الأسرة</label>
-                  <input 
-                    type="text" 
-                    value={editFullName} 
-                    onChange={(e) => setEditFullName(e.target.value)} 
-                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
-                    required 
-                  />
+                  <input type="text" value={editFullName} onChange={(e) => setEditFullName(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" required />
                 </div>
                 <div>
                   <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">الأعمار</label>
-                  <input 
-                    type="text" 
-                    value={editAge} 
-                    onChange={(e) => setEditAge(e.target.value)} 
-                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
-                  />
+                  <input type="text" value={editAge} onChange={(e) => setEditAge(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المواد</label>
-                  <input 
-                    type="text" 
-                    value={editSubjects} 
-                    onChange={(e) => setEditSubjects(e.target.value)} 
-                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
-                  />
+                  <input type="text" value={editSubjects} onChange={(e) => setEditSubjects(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
                 </div>
                 <div className="relative" ref={editDropdownRef}>
                   <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تغيير المعلم</label>
@@ -901,13 +837,13 @@ export default function Students() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-4 bg-[#0d1015]/50 p-4 rounded-lg border border-[#232936]">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 bg-[#0d1015]/50 p-4 rounded-lg border border-[#232936]">
                 <div>
                   <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">الحصص</label>
                   <input type="number" value={editSessionsCount} onChange={e=>setEditSessionsCount(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
                 </div>
                 <div>
-                  <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">المدة (دقيقة)</label>
+                  <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">المدة (د)</label>
                   <input type="number" value={editSessionDuration} onChange={e=>setEditSessionDuration(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
                 </div>
                 <div>
@@ -918,38 +854,17 @@ export default function Students() {
                   <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">تاريخ الاشتراك</label>
                   <input type="date" value={editSubscriptionDate} onChange={e=>setEditSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
                 </div>
-                <div>
-                  <label className="block text-emerald-400 text-[10px] sm:text-xs font-bold mb-2">الدفع</label>
-                  <select value={editBillingStatus} onChange={e=>setEditBillingStatus(e.target.value)} className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-2 py-2 rounded-lg text-sm outline-none focus:border-emerald-500">
-                    <option value="paid">خالص</option>
-                    <option value="unpaid">متأخر</option>
-                  </select>
-                </div>
               </div>
 
               <div>
                 <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">جروب WhatsApp</label>
-                <input 
-                  type="url" 
-                  value={editFamilyGroupLink} 
-                  onChange={(e) => setEditFamilyGroupLink(e.target.value)} 
-                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" 
-                  dir="ltr" 
-                />
+                <input type="url" value={editFamilyGroupLink} onChange={(e) => setEditFamilyGroupLink(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
               </div>
               <div className="flex gap-3 pt-3">
-                <button 
-                  type="submit" 
-                  disabled={editLoading} 
-                  className="flex-1 bg-gradient-to-r from-[#C5A059] to-[#D4AF37] text-[#12151c] font-bold py-2.5 rounded-lg text-sm"
-                >
+                <button type="submit" disabled={editLoading} className="flex-1 bg-gradient-to-r from-[#C5A059] to-[#D4AF37] text-[#12151c] font-bold py-2.5 rounded-lg text-sm">
                   {editLoading ? 'جاري الحفظ...' : 'حفظ التعديلات'}
                 </button>
-                <button 
-                  type="button" 
-                  onClick={() => setEditingStudent(null)} 
-                  className="flex-1 bg-gray-800 hover:bg-gray-700 text-white font-bold py-2.5 rounded-lg text-sm"
-                >
+                <button type="button" onClick={() => setEditingStudent(null)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white font-bold py-2.5 rounded-lg text-sm">
                   إلغاء
                 </button>
               </div>
@@ -958,7 +873,6 @@ export default function Students() {
         </div>
       )}
 
-      {/* 👈 نافذة مصنع الفواتير (Invoice Modal) */}
       {invoiceStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#1b212b] border border-blue-900/50 rounded-2xl p-6 w-full max-w-lg shadow-[0_0_40px_rgba(59,130,246,0.2)]">
@@ -977,7 +891,7 @@ export default function Students() {
                 📋 نسخ الرسالة العربية
               </button>
               <button onClick={generatePDF} className="flex-1 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 font-bold py-3 rounded-lg text-sm transition-colors flex justify-center items-center gap-2">
-                ⬇️ تحميل PDF (إنجليزي)
+                ⬇️ طباعة / حفظ PDF
               </button>
             </div>
           </div>
