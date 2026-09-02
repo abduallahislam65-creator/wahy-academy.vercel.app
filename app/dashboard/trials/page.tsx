@@ -68,6 +68,9 @@ export default function Trials() {
   const [hourlyRate, setHourlyRate] = useState('');
   const [subscriptionDate, setSubscriptionDate] = useState(new Date().toISOString().split('T')[0]);
   const [accountMessage, setAccountMessage] = useState('');
+  
+  // 👈 حالة جديدة لحفظ بيانات الفاتورة بعد إغلاق نافذة الاشتراك
+  const [invoiceData, setInvoiceData] = useState<any>(null);
 
   const [editingTrial, setEditingTrial] = useState<any | null>(null);
   const [editStudentInfo, setEditStudentInfo] = useState('');
@@ -555,6 +558,16 @@ export default function Trials() {
     const titleAr = subscribingTrial.teachers?.gender === 'female' ? 'أستاذة' : 'أستاذ';
     const msg = `🍀 اسم الأسرة:  ${subscribingTrial.student_name}\n🍀 المعلم: ${titleAr} ${subscribingTrial.teachers?.full_name}\n🍀 عدد الحصص: ${sessionsCount} (شهري)\n🍀 مدة كل حصة: ${sessionDuration} دقيقة\n🍀 سعر الساعه: ${hourlyRate}\n🍀 تاريخ الاشتراك: ${new Date(subscriptionDate).toLocaleDateString('en-GB')}`;
     
+    // 👈 حفظ بيانات الفاتورة لتوليد الـ PDF النظيف
+    setInvoiceData({
+      student_name: subscribingTrial.student_name || 'بدون اسم',
+      teachers: subscribingTrial.teachers,
+      sessions_count: parseInt(sessionsCount),
+      session_duration: parseInt(sessionDuration),
+      hourly_rate: parseFloat(hourlyRate),
+      subscription_date: subscriptionDate
+    });
+
     setAccountMessage(msg);
     setSubscribingTrial(null);
     showToast('تم الاشتراك وإنشاء ملف الطالب بنجاح! 🎉', 'success');
@@ -567,6 +580,72 @@ export default function Trials() {
       showToast('تم تحديث الحالة.', 'success');
       fetchTrials();
     }
+  };
+
+  // 👈 دالة توليد الفاتورة النظيفة الخاصة بالمتصفح
+  const generatePDF = () => {
+    if (!invoiceData) return;
+    const hours = (invoiceData.sessions_count * invoiceData.session_duration) / 60;
+    const total = hours * invoiceData.hourly_rate;
+
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      showToast('يرجى السماح بفتح النوافذ المنبثقة لطباعة الفاتورة', 'error');
+      return;
+    }
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html lang="en" dir="ltr">
+      <head>
+        <meta charset="UTF-8">
+        <title>Invoice - ${invoiceData.student_name}</title>
+        <style>
+          body { font-family: Arial, sans-serif; padding: 40px; color: #333; max-width: 800px; margin: auto; }
+          .header { text-align: center; border-bottom: 2px solid #C5A059; padding-bottom: 20px; margin-bottom: 30px; }
+          .header h1 { color: #C5A059; margin: 0; font-size: 28px; }
+          .header p { color: #666; margin: 5px 0 0; font-size: 14px; }
+          .details { margin-bottom: 30px; }
+          .details table { width: 100%; border-collapse: collapse; }
+          .details th, .details td { padding: 12px; border-bottom: 1px solid #ddd; text-align: left; font-size: 14px; }
+          .details th { background-color: #f9f9f9; color: #444; }
+          .total { text-align: right; font-size: 18px; font-weight: bold; margin-top: 30px; color: #12151c; }
+          .footer { text-align: center; margin-top: 50px; font-size: 12px; color: #888; border-top: 1px solid #eee; padding-top: 20px; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <h1>Wahy Academy</h1>
+          <p>Educational Subscription Invoice</p>
+        </div>
+        <div class="details">
+          <table>
+            <tr><th>Description</th><th>Details</th></tr>
+            <tr><td>Student Name</td><td><b>${invoiceData.student_name}</b></td></tr>
+            <tr><td>Teacher Name</td><td>${invoiceData.teachers?.full_name || 'N/A'}</td></tr>
+            <tr><td>Subscription Start Date</td><td>${invoiceData.subscription_date ? new Date(invoiceData.subscription_date).toLocaleDateString('en-GB') : 'N/A'}</td></tr>
+            <tr><td>Invoice Duration</td><td>One Month</td></tr>
+            <tr><td>Total Monthly Sessions</td><td>${invoiceData.sessions_count || 0} sessions</td></tr>
+            <tr><td>Duration of Each Session</td><td>${invoiceData.session_duration || 0} minutes (${hours.toFixed(1)} hours total)</td></tr>
+            <tr><td>Hourly Rate</td><td>$${invoiceData.hourly_rate || 0} USD</td></tr>
+          </table>
+        </div>
+        <div class="total">
+          Total Amount Due: $${total.toFixed(2)} USD
+        </div>
+        <div class="footer">
+          <p>Thank you for choosing Wahy Academy. Jazakumullahu khairan!</p>
+        </div>
+        <script>
+          window.onload = function() { window.print(); }
+        </script>
+      </body>
+      </html>
+    `;
+
+    printWindow.document.write(htmlContent);
+    printWindow.document.close();
+    showToast('جاري تحضير الفاتورة للطباعة أو الحفظ PDF 📄', 'success');
   };
 
   const isOverdue = (dateStr: string) => {
@@ -1076,9 +1155,15 @@ export default function Trials() {
             </div>
           ) : null}
 
-          <button onClick={() => sendToWhatsApp(accountMessage, accountingLink)} className="w-full bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] py-2.5 rounded-lg font-bold text-sm transition-colors mt-2">
-            نسخ وفتح جروب الحسابات 💰
-          </button>
+          {/* 👈 أزرار المراسلة وإنتاج الفاتورة */}
+          <div className="flex flex-col sm:flex-row gap-3 mt-4">
+            <button onClick={() => sendToWhatsApp(accountMessage, accountingLink)} className="flex-1 bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] py-3 rounded-lg font-bold text-sm transition-colors">
+              نسخ وفتح جروب الحسابات 💰
+            </button>
+            <button onClick={generatePDF} className="flex-1 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 py-3 rounded-lg font-bold text-sm transition-colors">
+              🧾 طباعة / حفظ الفاتورة (PDF)
+            </button>
+          </div>
         </div>
       )}
     </div>
