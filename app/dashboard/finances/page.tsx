@@ -115,6 +115,60 @@ ${reportPausedHours || 0}
 ◀️إجمالي عدد الساعات المتوقفه دائما خلال شهر أغسطس
 ${reportStoppedHours || 0}`;
 
+  // ================= 3. قسم خزينة الإدارة الكبرى =================
+  const [totalRevenue, setTotalRevenue] = useState(0);
+  const [totalTeachersCost, setTotalTeachersCost] = useState(0);
+  const [supervisorsCost, setSupervisorsCost] = useState('0');
+  const [operationalCosts, setOperationalCosts] = useState('0');
+  const [vaultLoading, setVaultLoading] = useState(false);
+
+  const fetchVaultData = async () => {
+    setVaultLoading(true);
+    
+    // سحب الطلاب النشطين لمعرفة الإيرادات
+    const { data: activeStudents } = await supabase
+      .from('students')
+      .select('sessions_count, session_duration, hourly_rate, teacher_id')
+      .eq('status', 'active')
+      .eq('is_deleted', false);
+      
+    // سحب المعلمين النشطين لمعرفة التكلفة
+    const { data: activeTeachers } = await supabase
+      .from('teachers')
+      .select('id, hourly_rate')
+      .eq('is_active', true)
+      .eq('is_deleted', false);
+
+    let rev = 0;
+    let tCost = 0;
+
+    if (activeStudents) {
+      activeStudents.forEach(st => {
+        const hrs = (st.sessions_count || 0) * (st.session_duration || 0) / 60;
+        rev += hrs * (st.hourly_rate || 0); // الإيراد من الطالب
+        
+        if (activeTeachers && st.teacher_id) {
+          const teacher = activeTeachers.find(t => t.id === st.teacher_id);
+          if (teacher) {
+            tCost += hrs * (teacher.hourly_rate || 0); // تكلفة المعلم لهذا الطالب
+          }
+        }
+      });
+    }
+    
+    setTotalRevenue(rev);
+    setTotalTeachersCost(tCost);
+    setVaultLoading(false);
+  };
+
+  useEffect(() => {
+    if (activeTab === 'vault') {
+      fetchVaultData();
+    }
+  }, [activeTab]);
+
+  const netProfit = totalRevenue - totalTeachersCost - (parseFloat(supervisorsCost) || 0) - (parseFloat(operationalCosts) || 0);
+
   return (
     <div className="space-y-6 pb-24">
       {toast.msg && (
@@ -209,12 +263,50 @@ ${reportStoppedHours || 0}`;
 
         {/* ================= تبويب الخزينة ================= */}
         {activeTab === 'vault' && (
-          <div className="animate-in fade-in slide-in-from-bottom-4">
-             <div className="text-center p-12 border-2 border-dashed border-[#232936] rounded-2xl bg-[#0d1015]">
-                <div className="text-4xl mb-4">🔐</div>
-                <h2 className="text-xl font-bold text-white mb-2">خزينة الإدارة (قيد الإنشاء)</h2>
-                <p className="text-sm text-gray-400">ستعرض هذه الشاشة قريباً: إجمالي الإيرادات، إجمالي الرواتب، وصافي الربح المتبقي.</p>
-             </div>
+          <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4">
+            <div className="flex justify-between items-center border-b border-[#232936] pb-4">
+              <h2 className="text-lg font-bold text-blue-400">خزينة الإدارة الكبرى 👑</h2>
+              <button onClick={fetchVaultData} disabled={vaultLoading} className="text-xs bg-blue-900/40 text-blue-400 px-4 py-2 rounded-lg hover:bg-blue-600 hover:text-white transition-colors border border-blue-900/50 font-bold">
+                {vaultLoading ? 'جاري التحديث...' : '🔄 تحديث الأرقام'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* إجمالي الإيرادات */}
+              <div className="bg-[#0d1015] border border-emerald-900/50 p-6 rounded-xl shadow-inner">
+                <div className="text-emerald-400 text-sm font-bold mb-1">إجمالي الإيرادات المتوقعة (شهرياً)</div>
+                <div className="text-4xl font-bold text-white mb-2">{totalRevenue.toFixed(2)}</div>
+                <div className="text-[10px] text-gray-500">محسوبة تلقائياً من إجمالي الطلاب النشطين (ساعات × سعر الطالب)</div>
+              </div>
+
+              {/* تكلفة المعلمين */}
+              <div className="bg-[#0d1015] border border-orange-900/50 p-6 rounded-xl shadow-inner">
+                <div className="text-orange-400 text-sm font-bold mb-1">تكلفة رواتب المعلمين (شهرياً)</div>
+                <div className="text-4xl font-bold text-white mb-2">{totalTeachersCost.toFixed(2)}</div>
+                <div className="text-[10px] text-gray-500">محسوبة تلقائياً بناءً على ساعات الطلاب (ساعات × سعر المعلم)</div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-[#0d1015] border border-[#232936] p-6 rounded-xl">
+                <label className="block text-[#9BA5B5] text-xs font-bold mb-3">إجمالي رواتب المشرفين الثابتة (-)</label>
+                <input type="number" value={supervisorsCost} onChange={e=>setSupervisorsCost(e.target.value)} className="w-full bg-transparent border-b-2 border-[#232936] text-white text-2xl font-bold px-2 py-1 outline-none focus:border-[#C5A059] transition-colors" />
+              </div>
+              <div className="bg-[#0d1015] border border-[#232936] p-6 rounded-xl">
+                <label className="block text-[#9BA5B5] text-xs font-bold mb-3">المصروفات التشغيلية / أخرى (-)</label>
+                <input type="number" value={operationalCosts} onChange={e=>setOperationalCosts(e.target.value)} className="w-full bg-transparent border-b-2 border-[#232936] text-white text-2xl font-bold px-2 py-1 outline-none focus:border-red-500 transition-colors" />
+              </div>
+            </div>
+
+            <div className="bg-gradient-to-r from-blue-900/20 to-emerald-900/20 border border-blue-900/50 p-6 rounded-xl flex items-center justify-between shadow-lg">
+              <div>
+                <div className="text-blue-400 text-base sm:text-lg font-bold mb-1">صافي الربح الفعلي 🎯</div>
+                <div className="text-[10px] sm:text-xs text-gray-400">الإيرادات - (المعلمين + المشرفين + المصروفات)</div>
+              </div>
+              <div className={`text-3xl sm:text-5xl font-bold ${netProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                {netProfit.toFixed(2)}
+              </div>
+            </div>
           </div>
         )}
 
