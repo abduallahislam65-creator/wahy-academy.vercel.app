@@ -25,6 +25,7 @@ export default function Analytics() {
 
   useEffect(() => {
     fetchData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeFilter]);
 
   const fetchData = async () => {
@@ -62,7 +63,21 @@ export default function Analytics() {
     setLoading(false);
   };
 
-  // 👈 1. حساب إحصائيات المعلمين
+  // 👈 الإحصائيات العامة المضافة حديثاً (البطاقات العلوية)
+  const globalStats = useMemo(() => {
+    const activeSt = students.filter(s => s.status === 'active').length;
+    const activeTe = teachers.filter(t => t.is_active === true).length;
+    const totalT = trials.length;
+    const successT = trials.filter(t => t.status === 'success').length;
+    const failedT = trials.filter(t => t.status === 'failed').length;
+    const pendingT = trials.filter(t => t.status === 'pending').length;
+    const completedT = successT + failedT;
+    const convRate = completedT > 0 ? ((successT / completedT) * 100).toFixed(1) : '0.0';
+
+    return { activeSt, activeTe, totalT, successT, failedT, pendingT, convRate };
+  }, [students, teachers, trials]);
+
+  // 1. حساب إحصائيات المعلمين (موجود مسبقاً)
   const teacherStats = useMemo(() => {
     let filteredTeachers = teachers;
     if (selectedTeacher !== 'all') {
@@ -83,7 +98,7 @@ export default function Analytics() {
     }).sort((a, b) => b.conversionRate - a.conversionRate); // ترتيب بالأفضل تحويلاً
   }, [teachers, trials, students, selectedTeacher]);
 
-  // 👈 2. حساب إحصائيات المشرفين (للمدير فقط)
+  // 2. حساب إحصائيات المشرفين (للمدير فقط) (موجود مسبقاً)
   const supervisorStats = useMemo(() => {
     return supervisors.map(sup => {
       const supTrials = trials.filter(t => t.supervisor_id === sup.id);
@@ -100,7 +115,7 @@ export default function Analytics() {
   }, [supervisors, trials, students, teachers]);
 
   return (
-    <div className="space-y-6 pb-24">
+    <div className="space-y-6 pb-24 animate-in fade-in slide-in-from-bottom-4">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-[#232936] pb-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-200">📊 لوحة الأداء والتحليلات (KPIs)</h1>
@@ -130,8 +145,101 @@ export default function Analytics() {
         <div className="flex justify-center p-12 text-[#C5A059] font-bold animate-pulse">جاري حساب الإحصائيات... ⚙️</div>
       ) : (
         <>
-          {/* 1. قسم أداء المعلمين */}
-          <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg p-4 sm:p-6">
+          {/* 👈 الإضافات الجديدة: البطاقات العلوية للملخص */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-[#161a22] border border-[#232936] p-6 rounded-xl shadow-lg relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-1 h-full bg-[#C5A059]"></div>
+              <div className="text-gray-400 text-sm font-bold mb-2">الطلاب النشطين (ضمن الفلتر)</div>
+              <div className="text-4xl font-bold text-white flex items-center gap-3">
+                <span>🎓</span> {globalStats.activeSt}
+              </div>
+            </div>
+            
+            <div className="bg-[#161a22] border border-[#232936] p-6 rounded-xl shadow-lg relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-1 h-full bg-blue-500"></div>
+              <div className="text-gray-400 text-sm font-bold mb-2">المعلمين النشطين</div>
+              <div className="text-4xl font-bold text-white flex items-center gap-3">
+                <span>👨‍🏫</span> {globalStats.activeTe}
+              </div>
+            </div>
+
+            <div className="bg-[#161a22] border border-[#232936] p-6 rounded-xl shadow-lg relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-1 h-full bg-emerald-500"></div>
+              <div className="text-gray-400 text-sm font-bold mb-2">معدل التحويل الشامل</div>
+              <div className="text-4xl font-bold text-white flex items-center gap-3">
+                <span>📈</span> {globalStats.convRate}%
+              </div>
+            </div>
+
+            <div className="bg-[#161a22] border border-[#232936] p-6 rounded-xl shadow-lg relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-1 h-full bg-orange-500"></div>
+              <div className="text-gray-400 text-sm font-bold mb-2">ترايلات قيد الانتظار</div>
+              <div className="text-4xl font-bold text-white flex items-center gap-3">
+                <span>⏳</span> {globalStats.pendingT}
+              </div>
+            </div>
+          </div>
+
+          {/* 👈 الإضافات الجديدة: الرسوم البيانية وملخص القيادة */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-[#161a22] border border-[#232936] p-6 rounded-xl shadow-lg">
+              <h2 className="text-lg font-bold text-gray-200 mb-6 flex items-center gap-2">
+                <span>🎯</span> أداء الحصص التجريبية (Trials)
+              </h2>
+              <div className="space-y-6">
+                <div>
+                  <div className="flex justify-between text-sm mb-2 font-bold">
+                    <span className="text-gray-400">إجمالي الترايلات المسجلة</span>
+                    <span className="text-white">{globalStats.totalT}</span>
+                  </div>
+                  <div className="w-full bg-[#0d1015] rounded-full h-3">
+                    <div className="bg-gray-600 h-3 rounded-full" style={{ width: '100%' }}></div>
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-sm mb-2 font-bold">
+                    <span className="text-emerald-400">ترايلات ناجحة (اشتركوا)</span>
+                    <span className="text-white">{globalStats.successT}</span>
+                  </div>
+                  <div className="w-full bg-[#0d1015] rounded-full h-3">
+                    <div className="bg-emerald-500 h-3 rounded-full transition-all duration-1000" style={{ width: `${globalStats.totalT > 0 ? (globalStats.successT / globalStats.totalT) * 100 : 0}%` }}></div>
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-sm mb-2 font-bold">
+                    <span className="text-red-400">ترايلات فاشلة</span>
+                    <span className="text-white">{globalStats.failedT}</span>
+                  </div>
+                  <div className="w-full bg-[#0d1015] rounded-full h-3">
+                    <div className="bg-red-500 h-3 rounded-full transition-all duration-1000" style={{ width: `${globalStats.totalT > 0 ? (globalStats.failedT / globalStats.totalT) * 100 : 0}%` }}></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-gradient-to-br from-[#1b212b] to-[#161a22] border border-blue-900/30 p-6 rounded-xl shadow-lg flex flex-col justify-center">
+              <h2 className="text-lg font-bold text-blue-400 mb-4 flex items-center gap-2">
+                <span>💡</span> ملخص القيادة (CEO Insights)
+              </h2>
+              <ul className="space-y-4 text-sm text-gray-300 leading-relaxed font-semibold">
+                <li className="flex gap-3 items-start">
+                  <span className="text-emerald-400 mt-1">●</span>
+                  <span>ضمن هذه الفترة، انضم <strong>{globalStats.activeSt} طالب نشط</strong> يعتمدون على الأكاديمية. كل طالب إضافي يقلل من نسبة التكاليف التشغيلية ويزيد صافي الربح.</span>
+                </li>
+                <li className="flex gap-3 items-start">
+                  <span className="text-[#C5A059] mt-1">●</span>
+                  <span>معدل الإقناع الشامل هو <strong>{globalStats.convRate}%</strong>. {parseFloat(globalStats.convRate) >= 50 ? 'هذا معدل ممتاز جداً ويدل على قوة المعلمين!' : 'حاول تحسين هذا المعدل بمتابعة أسباب الرفض مع الأسر.'}</span>
+                </li>
+                <li className="flex gap-3 items-start">
+                  <span className="text-orange-400 mt-1">●</span>
+                  <span>يوجد <strong>{globalStats.pendingT} حصص تجريبية قيد الانتظار</strong>. توجيه المشرفين لمتابعتها سيزيد من الإيرادات المتوقعة بشكل مباشر.</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          {/* 1. قسم أداء المعلمين (الكود الأصلي الخاص بك) */}
+          <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg p-4 sm:p-6 mt-6">
             <div className="flex justify-between items-center mb-6">
               <h2 className="text-lg font-bold text-[#C5A059] flex items-center gap-2">👨‍🏫 تقييم أداء المعلمين</h2>
               <select 
@@ -177,9 +285,9 @@ export default function Analytics() {
             </div>
           </div>
 
-          {/* 2. قسم أداء المشرفين (يظهر للمدير فقط) */}
+          {/* 2. قسم أداء المشرفين (الكود الأصلي الخاص بك) */}
           {isMaster && (
-            <div className="bg-gradient-to-br from-[#161a22] to-[#1a1010] border border-red-900/30 rounded-xl shadow-lg p-4 sm:p-6 mt-8">
+            <div className="bg-gradient-to-br from-[#161a22] to-[#1a1010] border border-red-900/30 rounded-xl shadow-lg p-4 sm:p-6 mt-6">
               <h2 className="text-lg font-bold text-red-400 mb-6 flex items-center gap-2">👑 عين الصقر: أداء المشرفين (للمديرين فقط)</h2>
               <div className="overflow-x-auto">
                 <table className="w-full text-right min-w-[700px] text-sm">
