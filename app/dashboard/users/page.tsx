@@ -3,7 +3,7 @@
 
 import { useState, useEffect } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import { createSystemUser } from './actions';
+import { createSystemUser, deleteSystemUser } from './actions';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || '',
@@ -22,6 +22,14 @@ export default function UsersMasterRoom() {
   const [editingUser, setEditingUser] = useState<any | null>(null);
   const [editName, setEditName] = useState('');
   const [editRole, setEditRole] = useState('supervisor');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
+
+  const showToast = (msg: string, type: 'success' | 'error') => {
+    setToast({ msg, type });
+    setTimeout(() => setToast({ msg: '', type: null }), 3000);
+  };
 
   useEffect(() => {
     verifyMasterSecurity();
@@ -49,9 +57,11 @@ export default function UsersMasterRoom() {
     setLoading(true);
     const result = await createSystemUser(email, password, fullName, role);
     if (result.success) {
-      alert('تم إضافة الحساب للنظام بنجاح! 👑');
+      showToast('تم إنشاء الحساب بنجاح! 👑', 'success');
       setFullName(''); setEmail(''); setPassword(''); fetchProfiles();
-    } else alert('حدث خطأ: ' + result.error);
+    } else {
+      showToast('حدث خطأ: ' + result.error, 'error');
+    }
     setLoading(false);
   };
 
@@ -59,8 +69,27 @@ export default function UsersMasterRoom() {
     e.preventDefault();
     if (!editingUser) return;
     const { error } = await supabase.from('profiles').update({ full_name: editName, role: editRole }).eq('id', editingUser.id);
-    if (error) alert('خطأ أثناء التعديل: ' + error.message);
-    else { alert('تم تحديث البيانات بنجاح! ✅'); setEditingUser(null); fetchProfiles(); }
+    if (error) {
+      showToast('خطأ أثناء التعديل: ' + error.message, 'error');
+    } else { 
+      showToast('تم تحديث البيانات بنجاح! ✅', 'success'); 
+      setEditingUser(null); 
+      fetchProfiles(); 
+    }
+  };
+
+  const handleDeleteUser = async (userId: string, name: string) => {
+    if (!confirm(`تحذير أمني خطير 🚨: هل أنت متأكد من حذف المستخدم "${name}" نهائياً من النظام؟ لن يستطيع الدخول مجدداً.`)) return;
+    
+    setDeletingId(userId);
+    const result = await deleteSystemUser(userId);
+    if (result.success) {
+      showToast('تم حذف الحساب نهائياً من النظام 🗑️', 'success');
+      fetchProfiles();
+    } else {
+      showToast('حدث خطأ أثناء الحذف: ' + result.error, 'error');
+    }
+    setDeletingId(null);
   };
 
   // 🛑 شاشة الحماية للمشرفين
@@ -80,62 +109,73 @@ export default function UsersMasterRoom() {
 
   return (
     <div className="space-y-6 pb-12">
-      
+      {toast.msg && (
+        <div className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-full shadow-2xl font-bold text-sm flex items-center gap-2 ${toast.type === 'success' ? 'bg-emerald-500 text-white' : 'bg-red-500 text-white'}`}>
+          <span>{toast.type === 'success' ? '✅' : '⚠️'}</span> {toast.msg}
+        </div>
+      )}
+
       {/* عنوان الصفحة */}
       <div className="flex justify-between items-center">
-        <h1 className="text-xl font-bold text-gray-200">إدارة الحسابات والصلاحيات التنفيذية</h1>
+        <h1 className="text-xl sm:text-2xl font-bold text-gray-200">إدارة الحسابات والصلاحيات التنفيذية 👑</h1>
       </div>
 
       {/* فورم إنشاء حساب */}
       <div className="bg-[#161a22] border border-red-900/30 rounded-xl p-6 shadow-lg">
-        <h2 className="text-lg font-bold text-red-400 mb-4">إنشاء حساب تنفيذي جديد</h2>
+        <h2 className="text-lg font-bold text-red-400 mb-4 flex items-center gap-2">
+          <span>➕</span> إنشاء حساب تنفيذي جديد
+        </h2>
         <form onSubmit={handleAddUser} className="grid grid-cols-1 md:grid-cols-5 gap-4 items-end">
           <div>
-            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">اسم المستخدم</label>
-            <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg focus:outline-none focus:border-red-500" required />
+            <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم المستخدم</label>
+            <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-red-500" required />
           </div>
           <div>
-            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">البريد الإلكتروني</label>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg focus:outline-none focus:border-red-500" required />
+            <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">البريد الإلكتروني</label>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-red-500" required />
           </div>
           <div>
-            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">كلمة المرور</label>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg focus:outline-none focus:border-red-500" required />
+            <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">كلمة المرور</label>
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-red-500" required />
           </div>
           <div>
-            <label className="block text-[#9BA5B5] text-sm font-bold mb-2">الصلاحية</label>
-            <select value={role} onChange={(e) => setRole(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg outline-none">
+            <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">الصلاحية</label>
+            <select value={role} onChange={(e) => setRole(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500">
               <option value="supervisor">مشرف (Supervisor)</option>
+              <option value="admin">مسؤول مالي / مدير (Admin)</option>
               <option value="teacher">معلم (Teacher)</option>
               <option value="master">مدير عام (Master)</option>
             </select>
           </div>
           <div>
-            <button type="submit" disabled={loading} className="w-full bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/50 font-bold px-4 py-2.5 rounded-lg transition-colors">+ إنشاء الحساب</button>
+            <button type="submit" disabled={loading} className="w-full bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/50 font-bold px-4 py-2.5 rounded-lg text-sm transition-colors">
+              {loading ? 'جاري الإنشاء...' : '+ إنشاء الحساب'}
+            </button>
           </div>
         </form>
       </div>
 
-      {/* مودال أو فورم التعديل */}
+      {/* مودال التعديل */}
       {editingUser && (
-        <div className="bg-[#1b212b] border border-[#C5A059]/50 rounded-xl p-6 shadow-xl">
+        <div className="bg-[#1b212b] border border-[#C5A059]/50 rounded-xl p-6 shadow-xl animate-in fade-in">
           <h3 className="text-md font-bold text-[#C5A059] mb-4">تعديل بيانات المستخدم: {editingUser.full_name}</h3>
           <form onSubmit={handleUpdateUser} className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
             <div>
-              <label className="block text-gray-300 text-sm mb-2">الاسم الجديد</label>
-              <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg" required />
+              <label className="block text-gray-300 text-xs sm:text-sm mb-2">الاسم الجديد</label>
+              <input type="text" value={editName} onChange={(e) => setEditName(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm" required />
             </div>
             <div>
-              <label className="block text-gray-300 text-sm mb-2">الصلاحية الجديدة</label>
-              <select value={editRole} onChange={(e) => setEditRole(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg">
+              <label className="block text-gray-300 text-xs sm:text-sm mb-2">الصلاحية الجديدة</label>
+              <select value={editRole} onChange={(e) => setEditRole(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm">
                 <option value="supervisor">مشرف (Supervisor)</option>
+                <option value="admin">مسؤول مالي / مدير (Admin)</option>
                 <option value="teacher">معلم (Teacher)</option>
                 <option value="master">مدير عام (Master)</option>
               </select>
             </div>
             <div className="flex gap-2">
-              <button type="submit" className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-lg flex-1">حفظ</button>
-              <button type="button" onClick={() => setEditingUser(null)} className="bg-gray-700 hover:bg-gray-600 text-white font-bold px-4 py-2 rounded-lg">إلغاء</button>
+              <button type="submit" className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2.5 rounded-lg text-sm flex-1">حفظ</button>
+              <button type="button" onClick={() => setEditingUser(null)} className="bg-gray-700 hover:bg-gray-600 text-white font-bold px-4 py-2.5 rounded-lg text-sm">إلغاء</button>
             </div>
           </form>
         </div>
@@ -143,31 +183,54 @@ export default function UsersMasterRoom() {
 
       {/* جدول المستخدمين */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg overflow-hidden">
-        <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50">
-          <h3 className="font-bold text-[#9BA5B5]">سجل المستخدمين في النظام</h3>
+        <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
+          <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5]">سجل المستخدمين في النظام ({profiles.length})</h3>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-right min-w-max text-sm">
+          <table className="w-full text-right min-w-[700px] text-xs sm:text-sm">
             <thead className="bg-[#0d1015] text-[#6B7A90]">
               <tr>
                 <th className="p-4">الاسم</th>
-                <th className="p-4">الصلاحية</th>
-                <th className="p-4">الحالة</th>
+                <th className="p-4 text-center">الصلاحية</th>
+                <th className="p-4 text-center">الحالة</th>
                 <th className="p-4 text-center">الإجراءات</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#232936]">
               {profiles.map(p => (
                 <tr key={p.id} className="hover:bg-[#1b212b]/50">
-                  <td className="p-4 font-bold text-white">{p.full_name}</td>
-                  <td className="p-4">
-                    <span className={`px-3 py-1 rounded-full text-xs font-bold border ${p.role === 'master' ? 'bg-red-900/30 text-red-400 border-red-900/50' : p.role === 'teacher' ? 'bg-blue-900/30 text-blue-400 border-blue-900/50' : 'bg-orange-900/30 text-orange-400 border-orange-900/50'}`}>
-                      {p.role === 'master' ? 'مدير عام' : p.role === 'teacher' ? 'معلم' : 'مشرف'}
+                  <td className="p-4 font-bold text-white flex items-center gap-2">
+                    <span className="text-base">👤</span> {p.full_name}
+                  </td>
+                  <td className="p-4 text-center">
+                    <span className={`px-3 py-1 rounded-full text-xs font-bold border ${
+                      p.role === 'master' ? 'bg-red-900/30 text-red-400 border-red-900/50' : 
+                      p.role === 'admin' ? 'bg-purple-900/30 text-purple-400 border-purple-900/50' : 
+                      p.role === 'teacher' ? 'bg-blue-900/30 text-blue-400 border-blue-900/50' : 
+                      'bg-orange-900/30 text-orange-400 border-orange-900/50'
+                    }`}>
+                      {p.role === 'master' ? 'مدير عام 👑' : p.role === 'admin' ? 'مسؤول مالي 💼' : p.role === 'teacher' ? 'معلم 👨‍🏫' : 'مشرف 👔'}
                     </span>
                   </td>
-                  <td className="p-4 text-emerald-400 text-sm font-bold">نشط</td>
+                  <td className="p-4 text-center text-emerald-400 text-xs font-bold">
+                    نشط 🟢
+                  </td>
                   <td className="p-4 text-center">
-                    <button onClick={() => { setEditingUser(p); setEditName(p.full_name); setEditRole(p.role); }} className="bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/40 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors">تعديل ✏️</button>
+                    <div className="flex justify-center items-center gap-2">
+                      <button 
+                        onClick={() => { setEditingUser(p); setEditName(p.full_name); setEditRole(p.role); }} 
+                        className="bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/40 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"
+                      >
+                        تعديل ✏️
+                      </button>
+                      <button 
+                        disabled={deletingId === p.id}
+                        onClick={() => handleDeleteUser(p.id, p.full_name)} 
+                        className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/40 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"
+                      >
+                        {deletingId === p.id ? 'جاري الحذف...' : 'حذف 🗑️'}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
