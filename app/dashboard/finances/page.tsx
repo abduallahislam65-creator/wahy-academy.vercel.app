@@ -13,6 +13,7 @@ export default function Finances() {
   const [activeTab, setActiveTab] = useState<'teachers' | 'supervisors' | 'vault'>('teachers');
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<string>('');
+  const [isMaster, setIsMaster] = useState(false); // 👈 حالة للتحقق من صلاحية المدير
   
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
   const showToast = (msg: string, type: 'success' | 'error') => {
@@ -27,8 +28,14 @@ export default function Finances() {
   const fetchInitialData = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-      const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
-      if (profile) setCurrentUser(profile.full_name || 'مشرف');
+      // 👈 سحب الصلاحية (role) بالإضافة للاسم
+      const { data: profile } = await supabase.from('profiles').select('full_name, role').eq('id', user.id).single();
+      if (profile) {
+        setCurrentUser(profile.full_name || 'مشرف');
+        if (profile.role === 'master' || profile.role === 'admin') {
+          setIsMaster(true);
+        }
+      }
     }
     const { data: tData } = await supabase.from('teachers').select('*').eq('is_active', true).eq('is_deleted', false);
     if (tData) setTeachers(tData);
@@ -40,6 +47,31 @@ export default function Finances() {
   const [bonus, setBonus] = useState('0');
   const [deduction, setDeduction] = useState('0');
   const [reason, setReason] = useState('');
+
+  useEffect(() => {
+    if (selectedTeacherId) {
+      fetchTeacherExpectedHours(selectedTeacherId);
+    } else {
+      setWorkedHours('');
+    }
+  }, [selectedTeacherId]);
+
+  const fetchTeacherExpectedHours = async (tId: string) => {
+    const { data: stData } = await supabase
+      .from('students')
+      .select('sessions_count, session_duration')
+      .eq('teacher_id', tId)
+      .eq('status', 'active')
+      .eq('is_deleted', false);
+    if (stData) {
+      let total = 0;
+      stData.forEach(s => {
+        total += (s.sessions_count || 0) * (s.session_duration || 0) / 60;
+      });
+      setWorkedHours(total.toString());
+      if(total > 0) showToast('تم سحب ساعات المعلم التلقائية بنجاح!', 'success');
+    }
+  };
 
   const selectedTeacher = teachers.find(t => t.id === selectedTeacherId);
   const baseSalary = selectedTeacher ? (parseFloat(workedHours) || 0) * (selectedTeacher.hourly_rate || 0) : 0;
@@ -100,6 +132,43 @@ export default function Finances() {
   const [reportAddedHours, setReportAddedHours] = useState('');
   const [reportPausedHours, setReportPausedHours] = useState('');
   const [reportStoppedHours, setReportStoppedHours] = useState('');
+  const [isAutoCalculatingSup, setIsAutoCalculatingSup] = useState(false);
+
+  const handleAutoCalcSupervisor = async () => {
+    setIsAutoCalculatingSup(true);
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) { setIsAutoCalculatingSup(false); return; }
+
+    const currentMonthNum = new Date().getMonth() + 1;
+    const currentYear = new Date().getFullYear();
+    const startOfMonth = new Date(currentYear, currentMonthNum - 1, 1).toISOString();
+
+    const { data: stData } = await supabase
+      .from('students')
+      .select('sessions_count, session_duration, status, created_at')
+      .eq('supervisor_id', user.id)
+      .eq('is_deleted', false);
+
+    if (stData) {
+      let expected = 0; let added = 0; let paused = 0; let stopped = 0;
+      stData.forEach(s => {
+        const hrs = (s.sessions_count || 0) * (s.session_duration || 0) / 60;
+        if (s.status === 'active') expected += hrs;
+        if (s.status === 'paused') paused += hrs;
+        if (s.status === 'stopped') stopped += hrs;
+        if (s.created_at >= startOfMonth && s.status === 'active') added += hrs;
+      });
+
+      setReportExpectedHours(expected.toString());
+      setReportAddedHours(added.toString());
+      setReportPausedHours(paused.toString());
+      setReportStoppedHours(stopped.toString());
+      setReportActualHours(expected.toString()); 
+      setReportMonth(currentMonthNum.toString());
+      showToast('تم سحب ساعات المشرف تلقائياً من قاعدة البيانات 🪄', 'success');
+    }
+    setIsAutoCalculatingSup(false);
+  };
 
   const supervisorReportText = `تقرير المشرف: ${currentUser} 
 شهر: ${reportMonth}
@@ -108,15 +177,18 @@ export default function Finances() {
 ${reportActualHours || 0}
 ◀️اجمالي عدد الساعات المفترض عملها للشهر القادم 
 ${reportExpectedHours || 0}
-◀️إجمالي عدد الساعات المضافه خلال شهر أغسطس
+◀️إجمالي عدد الساعات المضافه خلال شهر 
 ${reportAddedHours || 0}
-◀️إجمالي عدد الساعات المتوقفه مؤقتا خلال شهر أغسطس
+◀️إجمالي عدد الساعات المتوقفه مؤقتا خلال شهر 
 ${reportPausedHours || 0}
-◀️إجمالي عدد الساعات المتوقفه دائما خلال شهر أغسطس
+◀️إجمالي عدد الساعات المتوقفه دائما خلال شهر 
 ${reportStoppedHours || 0}`;
 
   // ================= 3. قسم خزينة الإدارة الكبرى =================
+  const [vaultTimeFilter, setVaultTimeFilter] = useState('all');
   const [totalRevenue, setTotalRevenue] = useState(0);
+  const [collectedRevenue, setCollectedRevenue] = useState(0); 
+  const [pendingRevenue, setPendingRevenue] = useState(0); 
   const [totalTeachersCost, setTotalTeachersCost] = useState(0);
   const [supervisorsCost, setSupervisorsCost] = useState('0');
   const [operationalCosts, setOperationalCosts] = useState('0');
@@ -125,49 +197,106 @@ ${reportStoppedHours || 0}`;
   const fetchVaultData = async () => {
     setVaultLoading(true);
     
-    // سحب الطلاب النشطين لمعرفة الإيرادات
+    let startDate = new Date();
+    if (vaultTimeFilter === 'month') startDate.setMonth(startDate.getMonth() - 1);
+    else if (vaultTimeFilter === '3months') startDate.setMonth(startDate.getMonth() - 3);
+    else if (vaultTimeFilter === '6months') startDate.setMonth(startDate.getMonth() - 6);
+    else startDate = new Date('2000-01-01');
+
     const { data: activeStudents } = await supabase
       .from('students')
-      .select('sessions_count, session_duration, hourly_rate, teacher_id')
+      .select('sessions_count, session_duration, hourly_rate, teacher_id, billing_status')
       .eq('status', 'active')
+      .gte('created_at', startDate.toISOString())
       .eq('is_deleted', false);
       
-    // سحب المعلمين النشطين لمعرفة التكلفة
     const { data: activeTeachers } = await supabase
       .from('teachers')
       .select('id, hourly_rate')
       .eq('is_active', true)
       .eq('is_deleted', false);
 
-    let rev = 0;
-    let tCost = 0;
+    let collRev = 0; let pendRev = 0; let tCost = 0;
 
     if (activeStudents) {
       activeStudents.forEach(st => {
         const hrs = (st.sessions_count || 0) * (st.session_duration || 0) / 60;
-        rev += hrs * (st.hourly_rate || 0); // الإيراد من الطالب
+        const rev = hrs * (st.hourly_rate || 0); 
+        
+        if (st.billing_status === 'paid') collRev += rev;
+        else pendRev += rev;
         
         if (activeTeachers && st.teacher_id) {
           const teacher = activeTeachers.find(t => t.id === st.teacher_id);
-          if (teacher) {
-            tCost += hrs * (teacher.hourly_rate || 0); // تكلفة المعلم لهذا الطالب
-          }
+          if (teacher) tCost += hrs * (teacher.hourly_rate || 0); 
         }
       });
     }
     
-    setTotalRevenue(rev);
+    setCollectedRevenue(collRev);
+    setPendingRevenue(pendRev);
+    setTotalRevenue(collRev + pendRev);
     setTotalTeachersCost(tCost);
     setVaultLoading(false);
   };
 
   useEffect(() => {
-    if (activeTab === 'vault') {
-      fetchVaultData();
-    }
-  }, [activeTab]);
+    if (activeTab === 'vault' && isMaster) fetchVaultData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, vaultTimeFilter, isMaster]);
 
   const netProfit = totalRevenue - totalTeachersCost - (parseFloat(supervisorsCost) || 0) - (parseFloat(operationalCosts) || 0);
+
+  const generateVaultPDF = () => {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) { showToast('اسمح بالنوافذ المنبثقة', 'error'); return; }
+
+    const filterText = vaultTimeFilter === 'month' ? 'هذا الشهر' : vaultTimeFilter === '3months' ? 'آخر 3 أشهر' : vaultTimeFilter === '6months' ? 'آخر 6 أشهر' : 'المدة الكلية';
+
+    const html = `
+      <html dir="rtl" lang="ar">
+      <head>
+        <title>التقرير المالي للإدارة</title>
+        <style>
+          body { font-family: Arial, sans-serif; padding: 40px; color: #333; max-width: 800px; margin: auto; }
+          .header { text-align: center; border-bottom: 2px solid #C5A059; padding-bottom: 20px; margin-bottom: 30px; }
+          .header h1 { color: #C5A059; margin: 0; }
+          .header p { color: #555; margin: 5px 0; }
+          .table { width: 100%; border-collapse: collapse; margin-bottom: 30px; }
+          .table th, .table td { padding: 15px; border-bottom: 1px solid #ddd; text-align: right; }
+          .table th { background: #f9f9f9; color: #12151c;}
+          .total { font-size: 24px; font-weight: bold; text-align: center; color: #12151c; background: #e9ecef; padding: 20px; border-radius: 10px; margin-top: 20px;}
+          .positive { color: #10b981; font-weight: bold; }
+          .negative { color: #ef4444; font-weight: bold; }
+          .warning { color: #f59e0b; font-weight: bold; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <h1>أكاديمية وحي</h1>
+          <p>التقرير المالي الشامل للإدارة العليا (CEO Report)</p>
+          <p><strong>الفترة الزمنية:</strong> ${filterText}</p>
+          <p><strong>تاريخ الإصدار:</strong> ${new Date().toLocaleDateString('ar-EG')}</p>
+        </div>
+        <table class="table">
+          <tr><th>البيان</th><th>القيمة ($)</th></tr>
+          <tr><td>إجمالي الإيرادات المحصلة (دفع خالص)</td><td class="positive">+ ${collectedRevenue.toFixed(2)}</td></tr>
+          <tr><td>إجمالي الإيرادات المتأخرة (قيد التحصيل)</td><td class="warning">+ ${pendingRevenue.toFixed(2)}</td></tr>
+          <tr style="background: #f1f5f9; font-weight: bold;"><td>إجمالي الإيرادات الكلية المتوقعة</td><td>= ${totalRevenue.toFixed(2)}</td></tr>
+          <tr><td>إجمالي تكلفة رواتب المعلمين</td><td class="negative">- ${totalTeachersCost.toFixed(2)}</td></tr>
+          <tr><td>إجمالي رواتب المشرفين الثابتة</td><td class="negative">- ${parseFloat(supervisorsCost) || 0}</td></tr>
+          <tr><td>المصروفات التشغيلية والأخرى</td><td class="negative">- ${parseFloat(operationalCosts) || 0}</td></tr>
+        </table>
+        <div class="total">
+          صافي الربح الفعلي: <span class="${netProfit >= 0 ? 'positive' : 'negative'}">${netProfit.toFixed(2)} $</span>
+        </div>
+        <script>window.onload = function() { window.print(); }</script>
+      </body>
+      </html>
+    `;
+    printWindow.document.write(html);
+    printWindow.document.close();
+  };
 
   return (
     <div className="space-y-6 pb-24">
@@ -186,7 +315,10 @@ ${reportStoppedHours || 0}`;
       <div className="flex bg-[#161a22] border border-[#232936] rounded-lg p-1 overflow-x-auto whitespace-nowrap">
         <button onClick={() => setActiveTab('teachers')} className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${activeTab === 'teachers' ? 'bg-[#C5A059] text-[#12151c] shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'}`}>👨‍🏫 رواتب المعلمين</button>
         <button onClick={() => setActiveTab('supervisors')} className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${activeTab === 'supervisors' ? 'bg-[#C5A059] text-[#12151c] shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'}`}>👨‍💼 تقرير المشرف</button>
-        <button onClick={() => setActiveTab('vault')} className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${activeTab === 'vault' ? 'bg-blue-600 text-white shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'}`}>👑 خزينة الإدارة</button>
+        {/* 👈 إخفاء التبويب إلا إذا كان المستخدم Master أو Admin */}
+        {isMaster && (
+          <button onClick={() => setActiveTab('vault')} className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${activeTab === 'vault' ? 'bg-blue-600 text-white shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'}`}>👑 خزينة الإدارة</button>
+        )}
       </div>
 
       {/* محتوى التبويبات */}
@@ -207,7 +339,10 @@ ${reportStoppedHours || 0}`;
                 </div>
                 {selectedTeacher && (
                   <div className="grid grid-cols-2 gap-4">
-                    <div><label className="block text-xs font-bold text-[#C5A059] mb-2">إجمالي الساعات الفعلية</label><input type="number" step="0.5" value={workedHours} onChange={e=>setWorkedHours(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-4 py-3 rounded-lg text-sm" /></div>
+                    <div>
+                      <label className="block text-xs font-bold text-[#C5A059] mb-2">الساعات الفعلية</label>
+                      <input type="number" step="0.5" value={workedHours} onChange={e=>setWorkedHours(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-4 py-3 rounded-lg text-sm" />
+                    </div>
                     <div><label className="block text-emerald-400 text-xs font-bold mb-2">مكافأة (+)</label><input type="number" value={bonus} onChange={e=>setBonus(e.target.value)} className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-3 rounded-lg text-sm" /></div>
                     <div><label className="block text-red-400 text-xs font-bold mb-2">خصم (-)</label><input type="number" value={deduction} onChange={e=>setDeduction(e.target.value)} className="w-full bg-[#0d1015] border border-red-900/50 text-white px-4 py-3 rounded-lg text-sm" /></div>
                     <div><label className="block text-gray-400 text-xs font-bold mb-2">السبب (للمكافأة/الخصم)</label><input type="text" value={reason} onChange={e=>setReason(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-3 rounded-lg text-sm" /></div>
@@ -227,8 +362,8 @@ ${reportStoppedHours || 0}`;
                     </div>
                   </div>
                   <div className="flex gap-2 mt-6">
-                    <button onClick={() => { navigator.clipboard.writeText(teacherMessage); showToast('تم نسخ الرسالة', 'success'); }} className="flex-1 bg-[#232936] hover:bg-[#323b4d] text-white text-sm font-bold py-3 rounded-lg">💬 نسخ رسالة WA</button>
-                    <button onClick={generateTeacherPDF} className="flex-1 bg-gradient-to-r from-[#C5A059] to-[#D4AF37] text-[#12151c] text-sm font-bold py-3 rounded-lg">🧾 إصدار PDF</button>
+                    <button onClick={() => { navigator.clipboard.writeText(teacherMessage); showToast('تم نسخ الرسالة', 'success'); }} className="flex-1 bg-[#232936] hover:bg-[#323b4d] text-white text-sm font-bold py-3 rounded-lg">💬 رسالة واتساب</button>
+                    <button onClick={generateTeacherPDF} className="flex-1 bg-gradient-to-r from-[#C5A059] to-[#D4AF37] text-[#12151c] text-sm font-bold py-3 rounded-lg">🧾 إصدار (PDF)</button>
                   </div>
                 </div>
               )}
@@ -240,7 +375,13 @@ ${reportStoppedHours || 0}`;
         {activeTab === 'supervisors' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 animate-in fade-in slide-in-from-bottom-4">
             <div className="space-y-4">
-              <h2 className="text-lg font-bold text-blue-400 mb-4">إنشاء التقرير الشهري</h2>
+              <div className="flex justify-between items-center mb-4">
+                <h2 className="text-lg font-bold text-blue-400">إنشاء التقرير الشهري</h2>
+                <button onClick={handleAutoCalcSupervisor} disabled={isAutoCalculatingSup} className="text-xs bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white px-3 py-1.5 rounded-lg border border-blue-600/50 font-bold transition-colors">
+                  {isAutoCalculatingSup ? 'جاري السحب...' : '🪄 سحب الساعات تلقائياً'}
+                </button>
+              </div>
+              
               <div className="grid grid-cols-2 gap-4">
                 <div><label className="block text-xs font-bold text-gray-400 mb-2">رقم الشهر</label><input type="text" value={reportMonth} onChange={e=>setReportMonth(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm" /></div>
                 <div><label className="block text-xs font-bold text-gray-400 mb-2">ساعات تمت (الشهر الحالي)</label><input type="number" step="0.5" value={reportActualHours} onChange={e=>setReportActualHours(e.target.value)} className="w-full bg-[#0d1015] border border-blue-900/50 text-white px-3 py-2.5 rounded-lg text-sm" /></div>
@@ -262,28 +403,55 @@ ${reportStoppedHours || 0}`;
         )}
 
         {/* ================= تبويب الخزينة ================= */}
-        {activeTab === 'vault' && (
+        {/* 👈 حماية محتوى الخزينة بالكامل */}
+        {activeTab === 'vault' && isMaster && (
           <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4">
-            <div className="flex justify-between items-center border-b border-[#232936] pb-4">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-[#232936] pb-4">
               <h2 className="text-lg font-bold text-blue-400">خزينة الإدارة الكبرى 👑</h2>
-              <button onClick={fetchVaultData} disabled={vaultLoading} className="text-xs bg-blue-900/40 text-blue-400 px-4 py-2 rounded-lg hover:bg-blue-600 hover:text-white transition-colors border border-blue-900/50 font-bold">
-                {vaultLoading ? 'جاري التحديث...' : '🔄 تحديث الأرقام'}
-              </button>
+              
+              <div className="flex items-center gap-2">
+                <div className="flex bg-[#0d1015] p-1 rounded-lg border border-[#232936]">
+                  {[
+                    { id: 'month', label: 'هذا الشهر' },
+                    { id: '3months', label: 'آخر 3 أشهر' },
+                    { id: '6months', label: 'آخر 6 أشهر' },
+                    { id: 'all', label: 'الكل' }
+                  ].map(f => (
+                    <button 
+                      key={f.id} 
+                      onClick={() => setVaultTimeFilter(f.id)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors ${vaultTimeFilter === f.id ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-white'}`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <button onClick={fetchVaultData} disabled={vaultLoading} className="text-xs bg-blue-900/40 text-blue-400 px-3 py-2 rounded-lg hover:bg-blue-600 hover:text-white transition-colors border border-blue-900/50 font-bold">
+                  🔄
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* إجمالي الإيرادات */}
-              <div className="bg-[#0d1015] border border-emerald-900/50 p-6 rounded-xl shadow-inner">
-                <div className="text-emerald-400 text-sm font-bold mb-1">إجمالي الإيرادات المتوقعة (شهرياً)</div>
-                <div className="text-4xl font-bold text-white mb-2">{totalRevenue.toFixed(2)}</div>
-                <div className="text-[10px] text-gray-500">محسوبة تلقائياً من إجمالي الطلاب النشطين (ساعات × سعر الطالب)</div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="bg-[#0d1015] border border-emerald-900/50 p-6 rounded-xl shadow-inner col-span-1 lg:col-span-2 flex flex-col justify-center">
+                <div className="text-emerald-400 text-sm font-bold mb-1">إجمالي الإيرادات المتوقعة للطلاب النشطين</div>
+                <div className="text-4xl font-bold text-white mb-3">{totalRevenue.toFixed(2)}</div>
+                <div className="flex gap-4 border-t border-[#232936] pt-3">
+                  <div>
+                    <span className="text-xs text-gray-400">إيرادات محصلة (خالص): </span>
+                    <span className="text-sm font-bold text-emerald-400">{collectedRevenue.toFixed(2)}</span>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-400">إيرادات متأخرة: </span>
+                    <span className="text-sm font-bold text-orange-400">{pendingRevenue.toFixed(2)}</span>
+                  </div>
+                </div>
               </div>
 
-              {/* تكلفة المعلمين */}
-              <div className="bg-[#0d1015] border border-orange-900/50 p-6 rounded-xl shadow-inner">
-                <div className="text-orange-400 text-sm font-bold mb-1">تكلفة رواتب المعلمين (شهرياً)</div>
+              <div className="bg-[#0d1015] border border-red-900/50 p-6 rounded-xl shadow-inner flex flex-col justify-center">
+                <div className="text-red-400 text-sm font-bold mb-1">إجمالي رواتب المعلمين (التكلفة)</div>
                 <div className="text-4xl font-bold text-white mb-2">{totalTeachersCost.toFixed(2)}</div>
-                <div className="text-[10px] text-gray-500">محسوبة تلقائياً بناءً على ساعات الطلاب (ساعات × سعر المعلم)</div>
+                <div className="text-[10px] text-gray-500">محسوبة تلقائياً بناءً على الطلاب</div>
               </div>
             </div>
 
@@ -307,6 +475,10 @@ ${reportStoppedHours || 0}`;
                 {netProfit.toFixed(2)}
               </div>
             </div>
+
+            <button onClick={generateVaultPDF} className="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold py-4 rounded-xl transition-colors shadow-lg flex items-center justify-center gap-2">
+              <span className="text-xl">🧾</span> استخراج التقرير المالي للإدارة (PDF)
+            </button>
           </div>
         )}
 
