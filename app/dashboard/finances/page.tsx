@@ -13,6 +13,7 @@ export default function Finances() {
   const [activeTab, setActiveTab] = useState<'teachers' | 'supervisors' | 'vault'>('teachers');
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<string>('');
+  const [currentUserId, setCurrentUserId] = useState<string>('');
   const [isMaster, setIsMaster] = useState(false);
   
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
@@ -28,6 +29,7 @@ export default function Finances() {
   const fetchInitialData = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
+      setCurrentUserId(user.id);
       const { data: profile } = await supabase.from('profiles').select('full_name, role').eq('id', user.id).single();
       if (profile) {
         setCurrentUser(profile.full_name || 'مشرف');
@@ -46,6 +48,7 @@ export default function Finances() {
   const [bonus, setBonus] = useState('0');
   const [deduction, setDeduction] = useState('0');
   const [reason, setReason] = useState('');
+  const [isSavingPayslip, setIsSavingPayslip] = useState(false);
 
   useEffect(() => {
     if (selectedTeacherId) {
@@ -84,8 +87,38 @@ export default function Finances() {
 إجمالي الراتب المستحق: ${netSalary.toFixed(2)} ${selectedTeacher.currency}
 سيتم التحويل على رقم الكاش المسجل: ${selectedTeacher.cash_number || 'غير مسجل'}` : '';
 
-  const generateTeacherPDF = () => {
+  // حفظ الإيصال في جدول teacher_payslips ثم فتح الطباعة
+  const handleSaveAndPrintTeacherPDF = async () => {
     if (!selectedTeacher) return;
+    setIsSavingPayslip(true);
+
+    const now = new Date();
+    const monthYear = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+
+    const { error } = await supabase.from('teacher_payslips').insert([{
+      teacher_id: selectedTeacher.id,
+      supervisor_id: currentUserId || null,
+      month_year: monthYear,
+      actual_hours: parseFloat(workedHours) || 0,
+      expected_next_month_hours: parseFloat(workedHours) || 0,
+      hourly_rate_snapshot: selectedTeacher.hourly_rate || 0,
+      bonus: parseFloat(bonus) || 0,
+      deduction: parseFloat(deduction) || 0,
+      bonus_reason: reason || '',
+      deduction_reason: reason || '',
+      net_salary: netSalary,
+      currency: selectedTeacher.currency || 'EGP',
+      status: 'paid'
+    }]);
+
+    setIsSavingPayslip(false);
+
+    if (error) {
+      showToast('تحذير: حدث خطأ أثناء أرشفة الإيصال، سيتم فتح الطباعة', 'error');
+    } else {
+      showToast('تم حفظ الإيصال في السجل المالي بنجاح! 💾', 'success');
+    }
+
     const printWindow = window.open('', '_blank');
     if (!printWindow) { showToast('اسمح بالنوافذ المنبثقة', 'error'); return; }
 
@@ -189,16 +222,24 @@ ${reportPausedHours || 0}
 ◀️إجمالي عدد الساعات المتوقفه دائما خلال هذا الشهر 
 ${reportStoppedHours || 0}`;
 
-  // ================= 3. قسم خزينة الإدارة وسعر الصرف الدقيق =================
+  // ================= 3. قسم خزينة الإدارة والمصروفات =================
   const [vaultTimeFilter, setVaultTimeFilter] = useState('all');
   const [totalRevenue, setTotalRevenue] = useState(0);
   const [collectedRevenue, setCollectedRevenue] = useState(0); 
   const [pendingRevenue, setPendingRevenue] = useState(0); 
   const [totalTeachersCostUSD, setTotalTeachersCostUSD] = useState(0);
   const [supervisorsCostUSD, setSupervisorsCostUSD] = useState('0');
-  const [operationalCostsUSD, setOperationalCostsUSD] = useState('0');
-  const [vaultLoading, setVaultLoading] = useState(false);
+  
+  // المصروفات الفعلية المربوطة بجدول expenses
+  const [recordedExpensesUSD, setRecordedExpensesUSD] = useState(0);
+  const [showAddExpenseModal, setShowAddExpenseModal] = useState(false);
+  const [expenseTitle, setExpenseTitle] = useState('');
+  const [expenseAmount, setExpenseAmount] = useState('');
+  const [expenseCurrency, setExpenseCurrency] = useState('USD');
+  const [expenseDate, setExpenseDate] = useState(new Date().toISOString().split('T')[0]);
+  const [isAddingExpense, setIsAddingExpense] = useState(false);
 
+  const [vaultLoading, setVaultLoading] = useState(false);
   const [exchangeRate, setExchangeRate] = useState<number>(50.0);
   const [isFetchingRate, setIsFetchingRate] = useState(false);
 
@@ -227,19 +268,29 @@ ${reportStoppedHours || 0}`;
     else if (vaultTimeFilter === '6months') startDate.setMonth(startDate.getMonth() - 6);
     else startDate = new Date('2000-01-01');
 
+    const startDateISO = startDate.toISOString();
+    const startDateOnly = startDate.toISOString().split('T')[0];
+
+    // 1. الطلاب
     const { data: activeStudents } = await supabase
       .from('students')
       .select('sessions_count, session_duration, hourly_rate, teacher_id, billing_status')
       .eq('status', 'active')
-      .gte('created_at', startDate.toISOString())
+      .gte('created_at', startDateISO)
       .eq('is_deleted', false);
       
-    // سحب العملة لكل معلم لضبط التحويل المالي بدقة
+    // 2. المعلمين
     const { data: activeTeachers } = await supabase
       .from('teachers')
       .select('id, hourly_rate, currency')
       .eq('is_active', true)
       .eq('is_deleted', false);
+
+    // 3. جلب المصروفات الفعلية المسجلة في جدول expenses
+    const { data: expensesData } = await supabase
+      .from('expenses')
+      .select('*')
+      .gte('expense_date', startDateOnly);
 
     let collRev = 0; 
     let pendRev = 0; 
@@ -257,7 +308,6 @@ ${reportStoppedHours || 0}`;
           const teacher = activeTeachers.find(t => t.id === st.teacher_id);
           if (teacher) {
             const rawCost = hrs * (teacher.hourly_rate || 0);
-            // إذا كانت عملة المعلم جنيه مصري يتم التحويل إلى دولار
             if (teacher.currency === 'EGP') {
               tCostUSD += rawCost / activeRate;
             } else {
@@ -267,12 +317,52 @@ ${reportStoppedHours || 0}`;
         }
       });
     }
+
+    // حساب إجمالي المصروفات بالدولار
+    let totalExpUSD = 0;
+    if (expensesData) {
+      expensesData.forEach(exp => {
+        const amt = parseFloat(exp.amount) || 0;
+        if (exp.currency === 'EGP') {
+          totalExpUSD += amt / activeRate;
+        } else {
+          totalExpUSD += amt;
+        }
+      });
+    }
     
     setCollectedRevenue(collRev);
     setPendingRevenue(pendRev);
     setTotalRevenue(collRev + pendRev);
     setTotalTeachersCostUSD(tCostUSD);
+    setRecordedExpensesUSD(totalExpUSD);
     setVaultLoading(false);
+  };
+
+  const handleAddExpense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!expenseTitle || !expenseAmount) return;
+    setIsAddingExpense(true);
+
+    const { error } = await supabase.from('expenses').insert([{
+      title: expenseTitle,
+      amount: parseFloat(expenseAmount),
+      currency: expenseCurrency,
+      expense_date: expenseDate,
+      created_by: currentUserId || null
+    }]);
+
+    setIsAddingExpense(false);
+
+    if (error) {
+      showToast('حدث خطأ أثناء إضافة المصروف', 'error');
+    } else {
+      showToast('تم تسجيل المصروف في قاعدة البيانات بنجاح! 💸', 'success');
+      setExpenseTitle('');
+      setExpenseAmount('');
+      setShowAddExpenseModal(false);
+      fetchVaultData();
+    }
   };
 
   useEffect(() => {
@@ -288,7 +378,7 @@ ${reportStoppedHours || 0}`;
     fetchVaultData(newRate);
   };
 
-  const netProfitUSD = totalRevenue - totalTeachersCostUSD - (parseFloat(supervisorsCostUSD) || 0) - (parseFloat(operationalCostsUSD) || 0);
+  const netProfitUSD = totalRevenue - totalTeachersCostUSD - (parseFloat(supervisorsCostUSD) || 0) - recordedExpensesUSD;
   const netProfitEGP = netProfitUSD * (exchangeRate || 1);
 
   const generateVaultPDF = () => {
@@ -334,7 +424,7 @@ ${reportStoppedHours || 0}`;
           <tr style="background: #f8fafc; font-weight: bold;"><td>إجمالي الإيرادات المتوقعة للطلاب</td><td>= $${totalRevenue.toFixed(2)}</td></tr>
           <tr><td>تكلفة رواتب المعلمين (محولة للدولار)</td><td class="negative">- $${totalTeachersCostUSD.toFixed(2)}</td></tr>
           <tr><td>رواتب المشرفين الثابتة</td><td class="negative">- $${(parseFloat(supervisorsCostUSD) || 0).toFixed(2)}</td></tr>
-          <tr><td>المصروفات التشغيلية والتسويق</td><td class="negative">- $${(parseFloat(operationalCostsUSD) || 0).toFixed(2)}</td></tr>
+          <tr><td>المصروفات التشغيلية المؤرشفة في قاعدة البيانات</td><td class="negative">- $${recordedExpensesUSD.toFixed(2)}</td></tr>
         </table>
         
         <div class="total">
@@ -417,7 +507,13 @@ ${reportStoppedHours || 0}`;
                   </div>
                   <div className="flex gap-2 mt-6">
                     <button onClick={() => { navigator.clipboard.writeText(teacherMessage); showToast('تم نسخ الرسالة', 'success'); }} className="flex-1 bg-[#232936] hover:bg-[#323b4d] text-white text-sm font-bold py-3 rounded-lg">💬 رسالة واتساب</button>
-                    <button onClick={generateTeacherPDF} className="flex-1 bg-gradient-to-r from-[#C5A059] to-[#D4AF37] text-[#12151c] text-sm font-bold py-3 rounded-lg">🧾 إصدار (PDF)</button>
+                    <button 
+                      onClick={handleSaveAndPrintTeacherPDF} 
+                      disabled={isSavingPayslip}
+                      className="flex-1 bg-gradient-to-r from-[#C5A059] to-[#D4AF37] text-[#12151c] text-sm font-bold py-3 rounded-lg shadow-md hover:brightness-105 transition-all"
+                    >
+                      {isSavingPayslip ? 'جاري الأرشفة...' : '🧾 إصدار وحفظ (PDF)'}
+                    </button>
                   </div>
                 </div>
               )}
@@ -456,7 +552,7 @@ ${reportStoppedHours || 0}`;
           </div>
         )}
 
-        {/* ================= تبويب الخزينة وسعر الصرف الدقيق ================= */}
+        {/* ================= تبويب الخزينة وسعر الصرف والمصروفات ================= */}
         {activeTab === 'vault' && isMaster && (
           <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-[#232936] pb-4">
@@ -485,7 +581,7 @@ ${reportStoppedHours || 0}`;
               </div>
             </div>
 
-            {/* شريط سعر الصرف التلقائي واليدوي */}
+            {/* شريط سعر الصرف */}
             <div className="bg-[#0d1015] border border-[#232936] p-4 rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
               <div className="flex items-center gap-3">
                 <span className="text-xl">💱</span>
@@ -542,15 +638,31 @@ ${reportStoppedHours || 0}`;
               </div>
             </div>
 
-            {/* المصروفات */}
+            {/* رواتب المشرفين والمصروفات التشغيلية المؤرشفة */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bg-[#0d1015] border border-[#232936] p-6 rounded-xl">
-                <label className="block text-[#9BA5B5] text-xs font-bold mb-3">إجمالي رواتب المشرفين الثابتة (- $ USD)</label>
-                <input type="number" value={supervisorsCostUSD} onChange={e=>setSupervisorsCostUSD(e.target.value)} className="w-full bg-transparent border-b-2 border-[#232936] text-white text-2xl font-bold px-2 py-1 outline-none focus:border-[#C5A059] transition-colors" />
+              <div className="bg-[#0d1015] border border-[#232936] p-6 rounded-xl flex flex-col justify-between">
+                <div>
+                  <label className="block text-[#9BA5B5] text-xs font-bold mb-3">إجمالي رواتب المشرفين الثابتة (- $ USD)</label>
+                  <input type="number" value={supervisorsCostUSD} onChange={e=>setSupervisorsCostUSD(e.target.value)} className="w-full bg-transparent border-b-2 border-[#232936] text-white text-2xl font-bold px-2 py-1 outline-none focus:border-[#C5A059] transition-colors" />
+                </div>
               </div>
-              <div className="bg-[#0d1015] border border-[#232936] p-6 rounded-xl">
-                <label className="block text-[#9BA5B5] text-xs font-bold mb-3">المصروفات التشغيلية والتسويق (- $ USD)</label>
-                <input type="number" value={operationalCostsUSD} onChange={e=>setOperationalCostsUSD(e.target.value)} className="w-full bg-transparent border-b-2 border-[#232936] text-white text-2xl font-bold px-2 py-1 outline-none focus:border-red-500 transition-colors" />
+
+              <div className="bg-[#0d1015] border border-[#232936] p-6 rounded-xl flex flex-col justify-between">
+                <div>
+                  <div className="flex justify-between items-center mb-2">
+                    <label className="block text-red-400 text-xs font-bold">المصروفات التشغيلية (من قاعدة البيانات)</label>
+                    <button 
+                      onClick={() => setShowAddExpenseModal(true)}
+                      className="text-xs bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/40 px-2.5 py-1 rounded font-bold transition-colors"
+                    >
+                      + إضافة مصروف
+                    </button>
+                  </div>
+                  <div className="text-2xl font-bold text-white">${recordedExpensesUSD.toFixed(2)} <span className="text-xs text-gray-500">USD</span></div>
+                  <div className="text-[11px] text-gray-400 mt-1">
+                    ما يعادل: {(recordedExpensesUSD * exchangeRate).toLocaleString('ar-EG', { maximumFractionDigits: 1 })} ج.م
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -558,7 +670,7 @@ ${reportStoppedHours || 0}`;
             <div className="bg-gradient-to-r from-blue-900/30 via-[#1b212b] to-emerald-900/30 border border-blue-900/50 p-6 rounded-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-lg">
               <div>
                 <div className="text-blue-400 text-base sm:text-lg font-bold mb-1">صافي الربح الفعلي المزدوج 🎯</div>
-                <div className="text-[10px] sm:text-xs text-gray-400">تم احتساب أجور المعلمين بالجنيه والدولار بدقة وفق سعر الصرف</div>
+                <div className="text-[10px] sm:text-xs text-gray-400">الإيرادات - (المعلمين + المشرفين + المصروفات المؤرشفة)</div>
               </div>
               <div className="flex flex-col items-start md:items-end">
                 <div className={`text-3xl sm:text-5xl font-bold ${netProfitUSD >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
@@ -577,6 +689,83 @@ ${reportStoppedHours || 0}`;
         )}
 
       </div>
+
+      {/* نافذة تسجيل مصروف جديد */}
+      {showAddExpenseModal && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+          <div className="bg-[#161a22] border border-red-900/50 rounded-2xl p-6 w-full max-w-md shadow-2xl animate-in fade-in">
+            <h3 className="text-lg font-bold text-red-400 mb-4 flex items-center gap-2">
+              <span>💸</span> تسجيل مصروف تشغيلي جديد
+            </h3>
+            <form onSubmit={handleAddExpense} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-gray-400 mb-2">بند المصروف</label>
+                <input 
+                  type="text" 
+                  value={expenseTitle} 
+                  onChange={e => setExpenseTitle(e.target.value)} 
+                  placeholder="مثال: اشتراك زووم، إعلانات فيسبوك..." 
+                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500" 
+                  required 
+                />
+              </div>
+              <div className="flex gap-4">
+                <div className="w-1/2">
+                  <label className="block text-xs font-bold text-gray-400 mb-2">المبلغ</label>
+                  <input 
+                    type="number" 
+                    step="0.1" 
+                    value={expenseAmount} 
+                    onChange={e => setExpenseAmount(e.target.value)} 
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500" 
+                    dir="ltr" 
+                    required 
+                  />
+                </div>
+                <div className="w-1/2">
+                  <label className="block text-xs font-bold text-gray-400 mb-2">العملة</label>
+                  <select 
+                    value={expenseCurrency} 
+                    onChange={e => setExpenseCurrency(e.target.value)} 
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500" 
+                    dir="ltr"
+                  >
+                    <option value="USD">USD ($)</option>
+                    <option value="EGP">EGP (ج.م)</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-400 mb-2">تاريخ المصروف</label>
+                <input 
+                  type="date" 
+                  value={expenseDate} 
+                  onChange={e => setExpenseDate(e.target.value)} 
+                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500" 
+                  required 
+                />
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button 
+                  type="submit" 
+                  disabled={isAddingExpense}
+                  className="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 rounded-lg text-sm"
+                >
+                  {isAddingExpense ? 'جاري الحفظ...' : 'حفظ المصروف 💾'}
+                </button>
+                <button 
+                  type="button" 
+                  onClick={() => setShowAddExpenseModal(false)} 
+                  className="flex-1 bg-gray-800 hover:bg-gray-700 text-white font-bold py-2.5 rounded-lg text-sm"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 }
