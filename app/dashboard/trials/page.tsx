@@ -69,7 +69,6 @@ export default function Trials() {
   const [subscriptionDate, setSubscriptionDate] = useState(new Date().toISOString().split('T')[0]);
   const [accountMessage, setAccountMessage] = useState('');
   
-  // 👈 حالة جديدة لحفظ بيانات الفاتورة بعد إغلاق نافذة الاشتراك
   const [invoiceData, setInvoiceData] = useState<any>(null);
 
   const [editingTrial, setEditingTrial] = useState<any | null>(null);
@@ -79,16 +78,68 @@ export default function Trials() {
   const [editFamilyGroupLink, setEditFamilyGroupLink] = useState('');
   const [editTrialDate, setEditTrialDate] = useState('');
   const [editLocalTime, setEditLocalTime] = useState(''); 
+  const [editStudentTime, setEditStudentTime] = useState('');
   const [editLoading, setEditLoading] = useState(false);
   
   const [editTeacherSearch, setEditTeacherSearch] = useState('');
   const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
   const editDropdownRef = useRef<HTMLDivElement>(null);
 
+  const notifiedTrialsRef = useRef<Set<string>>(new Set());
+
   const showToast = (msg: string, type: 'success' | 'error') => {
     setToast({ msg, type });
     setTimeout(() => setToast({ msg: '', type: null }), 3000);
   };
+
+  // طلب إذن الإشعارات من المتصفح عند بدء التشغيل
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        Notification.requestPermission();
+      }
+    }
+  }, []);
+
+  // ⏰ رادار فحص الترايلات والتنبيه المسبق بـ 15 دقيقة بتوقيت القاهرة
+  useEffect(() => {
+    const checkUpcomingTrials = () => {
+      if (typeof window === 'undefined' || !('Notification' in window)) return;
+      if (Notification.permission !== 'granted') return;
+
+      const now = new Date();
+      // تحويل الوقت الحالي إلى توقيت القاهرة
+      const cairoDateStr = now.toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+      const cairoTimeStr = now.toLocaleTimeString('en-GB', { timeZone: 'Africa/Cairo', hour12: false });
+      const [cHours, cMinutes] = cairoTimeStr.split(':').map(Number);
+      const currentCairoTotalMinutes = cHours * 60 + cMinutes;
+
+      trials.forEach(trial => {
+        if (trial.status !== 'pending' || trial.is_deleted) return;
+        if (trial.trial_date !== cairoDateStr) return;
+        if (!trial.local_time) return;
+
+        const [tHours, tMinutes] = trial.local_time.split(':').map(Number);
+        const trialTotalMinutes = tHours * 60 + tMinutes;
+        const diff = trialTotalMinutes - currentCairoTotalMinutes;
+
+        // التنبيه قبل الموعد بـ 0 إلى 15 دقيقة
+        if (diff >= 0 && diff <= 15 && !notifiedTrialsRef.current.has(trial.id)) {
+          notifiedTrialsRef.current.add(trial.id);
+
+          new Notification('🚨 تنبيه حصة تجريبية قريبة!', {
+            body: `حصة الطالب: ${trial.student_name} مع المعلم ${trial.teachers?.full_name || ''} تبدأ خلال ${diff} دقيقة (الموعد: ${trial.local_time}).`,
+            icon: '/Logo.png'
+          });
+
+          showToast(`⏰ تذكير: حصة ${trial.student_name} تبدأ بعد ${diff} دقيقة!`, 'success');
+        }
+      });
+    };
+
+    const intervalId = setInterval(checkUpcomingTrials, 30000); // فحص كل 30 ثانية
+    return () => clearInterval(intervalId);
+  }, [trials]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -194,6 +245,17 @@ export default function Trials() {
       .order('created_at', { ascending: false });
     if (data) setTrials(data);
   };
+
+  // 👈 حساب أعباء الترايلات الحالية لكل معلم
+  const teacherTrialCounts = useMemo(() => {
+    const counts: { [key: string]: number } = {};
+    trials.forEach(t => {
+      if (t.status === 'pending' && !t.is_deleted && t.teacher_id) {
+        counts[t.teacher_id] = (counts[t.teacher_id] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [trials]);
 
   const handleSaveAccountingLink = async () => {
     if (!accountingLink) return showToast('يرجى إدخال الرابط أولاً', 'error');
@@ -392,6 +454,7 @@ export default function Trials() {
     const uniqueId = `TR-${Date.now()}`; 
     const selectedTeacher = teachers.find(t => t.id === validatedData.teacherId);
 
+    // 👈 حفظ الحقول متوافقة تماماً مع الجدول وغرفة العمليات
     const { error } = await supabase.from('trials').insert([{ 
       id: uniqueId, 
       supervisor_id: currentUserId,
@@ -403,6 +466,7 @@ export default function Trials() {
       created_by_user: currentUser,
       status: 'pending',
       local_time: validatedData.localTime || '',
+      student_time: validatedData.studentTime || '',
       is_deleted: false
     }]);
 
@@ -451,6 +515,7 @@ export default function Trials() {
     setEditFamilyGroupLink(trial.family_group_link || '');
     setEditTrialDate(trial.trial_date || '');
     setEditLocalTime(trial.local_time || ''); 
+    setEditStudentTime(trial.student_time || trial.studentTime || '');
     
     if (trial.teacher_id) {
       const selected = teachers.find(t => t.id === trial.teacher_id);
@@ -472,7 +537,7 @@ export default function Trials() {
       familyGroupLink: editFamilyGroupLink.trim(),
       trialDate: editTrialDate,
       localTime: editLocalTime,
-      studentTime: '' // لا يهم في التعديل
+      studentTime: editStudentTime
     });
 
     if (!validation.success) {
@@ -491,7 +556,8 @@ export default function Trials() {
         teacher_id: validatedData.teacherId,
         family_group_link: validatedData.familyGroupLink || '',
         trial_date: validatedData.trialDate || '',
-        local_time: validatedData.localTime || ''
+        local_time: validatedData.localTime || '',
+        student_time: validatedData.studentTime || ''
       })
       .eq('id', editingTrial.id);
 
@@ -535,6 +601,10 @@ export default function Trials() {
       teacher_id: subscribingTrial.teacher_id,
       family_group_link: subscribingTrial.family_group_link || '',
       subscription_date: subscriptionDate,
+      sessions_count: parseInt(sessionsCount),
+      session_duration: parseInt(sessionDuration),
+      hourly_rate: parseFloat(hourlyRate),
+      billing_status: 'paid',
       status: 'active',
       is_deleted: false
     }]).select();
@@ -558,7 +628,6 @@ export default function Trials() {
     const titleAr = subscribingTrial.teachers?.gender === 'female' ? 'أستاذة' : 'أستاذ';
     const msg = `🍀 اسم الأسرة:  ${subscribingTrial.student_name}\n🍀 المعلم: ${titleAr} ${subscribingTrial.teachers?.full_name}\n🍀 عدد الحصص: ${sessionsCount} (شهري)\n🍀 مدة كل حصة: ${sessionDuration} دقيقة\n🍀 سعر الساعه: ${hourlyRate}\n🍀 تاريخ الاشتراك: ${new Date(subscriptionDate).toLocaleDateString('en-GB')}`;
     
-    // 👈 حفظ بيانات الفاتورة لتوليد الـ PDF النظيف
     setInvoiceData({
       student_name: subscribingTrial.student_name || 'بدون اسم',
       teachers: subscribingTrial.teachers,
@@ -582,7 +651,40 @@ export default function Trials() {
     }
   };
 
-  // 👈 دالة توليد الفاتورة النظيفة الخاصة بالمتصفح
+  // 👈 دالة تصدير بيانات الترايلات إلى Excel
+  const handleExportCSV = () => {
+    if (filteredTrials.length === 0) {
+      showToast('لا توجد بيانات لتصديرها', 'error');
+      return;
+    }
+
+    const headers = ['اسم الطالب / الأسرة', 'المعلم', 'المادة', 'تاريخ الحصة', 'توقيتنا (المحلي)', 'توقيت الطالب', 'الحالة', 'رابط WhatsApp', 'تم الإنشاء بواسطة'];
+    
+    const rows = filteredTrials.map(t => [
+      `"${(t.student_name || '').replace(/"/g, '""')}"`,
+      `"${(t.teachers?.full_name || 'غير محدد').replace(/"/g, '""')}"`,
+      `"${(t.subjects || '').replace(/"/g, '""')}"`,
+      `"${t.trial_date || ''}"`,
+      `"${t.local_time || ''}"`,
+      `"${(t.student_time || t.studentTime || '').replace(/"/g, '""')}"`,
+      t.status === 'pending' ? 'في الانتظار' : t.status === 'success' ? 'اشترك' : 'فشل',
+      `"${(t.family_group_link || '').replace(/"/g, '""')}"`,
+      `"${(t.created_by_user || '').replace(/"/g, '""')}"`
+    ]);
+
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `Wahy_Trials_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('تم تصدير ملف إكسل الترايلات بنجاح! 📊', 'success');
+  };
+
+  // 👈 دالة توليد الفاتورة متضمنة الشعار الرسمي
   const generatePDF = () => {
     if (!invoiceData) return;
     const hours = (invoiceData.sessions_count * invoiceData.session_duration) / 60;
@@ -603,6 +705,7 @@ export default function Trials() {
         <style>
           body { font-family: Arial, sans-serif; padding: 40px; color: #333; max-width: 800px; margin: auto; }
           .header { text-align: center; border-bottom: 2px solid #C5A059; padding-bottom: 20px; margin-bottom: 30px; }
+          .logo { max-width: 90px; height: auto; margin-bottom: 12px; }
           .header h1 { color: #C5A059; margin: 0; font-size: 28px; }
           .header p { color: #666; margin: 5px 0 0; font-size: 14px; }
           .details { margin-bottom: 30px; }
@@ -615,6 +718,7 @@ export default function Trials() {
       </head>
       <body>
         <div class="header">
+          <img src="/Logo.png" alt="Wahy Academy Logo" class="logo" onerror="this.style.display='none'" />
           <h1>Wahy Academy</h1>
           <p>Educational Subscription Invoice</p>
         </div>
@@ -699,10 +803,18 @@ export default function Trials() {
             {showTrash ? '🗑️ سلة محذوفات الترايلات' : 'نظام حجز الترايلات'}
           </h1>
           <p className="text-xs sm:text-sm text-gray-400 mt-1">
-            {showTrash ? 'ترايلات تم نقلها للسلة (يمكن استرجاعها)' : 'أتمتة وحجز الحصص التجريبية'}
+            {showTrash ? 'ترايلات تم نقلها للسلة (يمكن استرجاعها)' : 'أتمتة وحجز الحصص التجريبية والمراسلات الذكية'}
           </p>
         </div>
         <div className="flex gap-2">
+          {!showTrash && (
+            <button
+              onClick={handleExportCSV}
+              className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-emerald-600/20 text-emerald-400 border border-emerald-600/50 hover:bg-emerald-600 hover:text-white flex items-center gap-2"
+            >
+              <span>📊 تصدير Excel</span>
+            </button>
+          )}
           {showTrash && trials.length > 0 && (
             <button
               onClick={handleEmptyTrash}
@@ -756,8 +868,9 @@ export default function Trials() {
                 <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
               </div>
               
+              {/* اختيار المعلم مع عرض عدد الترايلات الحالية */}
               <div className="col-span-1 relative" ref={dropdownRef}>
-                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم</label>
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم (مع الضغط الحالي)</label>
                 <input
                   type="text"
                   value={teacherSearch}
@@ -773,22 +886,34 @@ export default function Trials() {
                 />
                 {isTeacherDropdownOpen && filteredTeachersCombobox.length > 0 && (
                   <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
-                    {filteredTeachersCombobox.map((t) => (
-                      <li
-                        key={t.id}
-                        onClick={() => {
-                          setTeacherId(t.id);
-                          setTeacherSearch(t.full_name);
-                          setIsTeacherDropdownOpen(false);
-                        }}
-                        className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center gap-2"
-                      >
-                        <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
-                          {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
-                        </span>
-                        {t.full_name}
-                      </li>
-                    ))}
+                    {filteredTeachersCombobox.map((t) => {
+                      const currentCount = teacherTrialCounts[t.id] || 0;
+                      return (
+                        <li
+                          key={t.id}
+                          onClick={() => {
+                            setTeacherId(t.id);
+                            setTeacherSearch(t.full_name);
+                            setIsTeacherDropdownOpen(false);
+                          }}
+                          className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center justify-between"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                              {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                            </span>
+                            <span>{t.full_name}</span>
+                          </div>
+                          <span className={`text-[10px] px-2 py-0.5 rounded font-bold ${
+                            currentCount === 0 ? 'bg-emerald-900/40 text-emerald-400' :
+                            currentCount < 3 ? 'bg-blue-900/40 text-blue-400' :
+                            'bg-orange-900/40 text-orange-400'
+                          }`}>
+                            {currentCount} ترايل نشط
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
@@ -813,7 +938,7 @@ export default function Trials() {
                 <input type="text" value={studentTime} onChange={(e) => setStudentTime(e.target.value)} placeholder="مثال: 7:00 PM EST" className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
               </div>
               <div className="col-span-1">
-                <label className="block text-blue-400 text-xs sm:text-sm font-bold mb-2">توقيتنا (دقيق للمنبه)</label>
+                <label className="block text-blue-400 text-xs sm:text-sm font-bold mb-2">توقيتنا (24 ساعة دقيق للمنبه)</label>
                 <input type="time" value={localTime} onChange={(e) => setLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" required />
               </div>
               
@@ -871,9 +996,9 @@ export default function Trials() {
             <input 
               type="text" 
               value={searchQuery} 
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => setSearchQuery(e.target.value)} 
               placeholder="ابحث باسم الطالب أو الأسرة..." 
-              className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500"
+              className="w-full bg-transparent border-none text-white focus:outline-none text-sm placeholder-gray-500" 
             />
           </div>
           <div className="flex flex-col sm:flex-row gap-3 w-full lg:w-auto">
@@ -906,8 +1031,8 @@ export default function Trials() {
                   <input 
                     type="checkbox" 
                     onChange={handleSelectAll} 
-                    checked={selectedTrials.length === paginatedTrials.length && paginatedTrials.length > 0}
-                    className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer"
+                    checked={selectedTrials.length === paginatedTrials.length && paginatedTrials.length > 0} 
+                    className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" 
                   />
                 </th>
                 <th className="p-4">الأسرة / الطالب</th>
@@ -925,9 +1050,9 @@ export default function Trials() {
                     <td className="p-4 text-center">
                       <input 
                         type="checkbox" 
-                        checked={selectedTrials.includes(trial.id)}
-                        onChange={() => handleSelectTrial(trial.id)}
-                        className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer"
+                        checked={selectedTrials.includes(trial.id)} 
+                        onChange={() => handleSelectTrial(trial.id)} 
+                        className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" 
                       />
                     </td>
                     <td className="p-4 cursor-pointer" onClick={() => handleSelectTrial(trial.id)}>
@@ -942,8 +1067,9 @@ export default function Trials() {
                     </td>
                     <td className={`p-4 font-semibold whitespace-nowrap ${overdue ? 'text-red-400' : 'text-gray-300'}`}>
                       {trial.trial_date} <br/>
-                      <span className="text-[10px] text-gray-500">{formatToAMPM(trial.local_time)}</span>
-                      {overdue && <span className="text-[10px] sm:text-xs block">⚠️ متأخر</span>}
+                      <span className="text-[10px] text-gray-400">{formatToAMPM(trial.local_time)}</span>
+                      {trial.student_time && <span className="text-[10px] text-gray-500 block">({trial.student_time})</span>}
+                      {overdue && <span className="text-[10px] sm:text-xs block text-red-400 font-bold">⚠️ متأخر</span>}
                     </td>
                     <td className="p-4 text-center whitespace-nowrap">
                       {trial.status === 'pending' && <span className="bg-blue-900/40 text-blue-400 px-2 py-1 rounded text-xs font-bold border border-blue-900/50">في الانتظار</span>}
@@ -985,8 +1111,8 @@ export default function Trials() {
         {totalPages > 1 && (
           <div className="p-4 border-t border-[#232936] flex justify-between items-center bg-[#0d1015]">
             <button 
-              onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))}
-              disabled={currentPage === 1}
+              onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))} 
+              disabled={currentPage === 1} 
               className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
             >
               السابق
@@ -995,8 +1121,8 @@ export default function Trials() {
               صفحة {currentPage} من {totalPages}
             </span>
             <button 
-              onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
-              disabled={currentPage === totalPages}
+              onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))} 
+              disabled={currentPage === totalPages} 
               className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
             >
               التالي
@@ -1005,6 +1131,7 @@ export default function Trials() {
         )}
       </div>
 
+      {/* نافذة تعديل الترايل */}
       {editingTrial && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto">
@@ -1024,7 +1151,7 @@ export default function Trials() {
               </div>
               <div className="flex gap-4">
                 <div className="w-1/2">
-                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تاريخ النظام</label>
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تاريخ الحصة</label>
                   <input 
                     type="date" 
                     value={editTrialDate} 
@@ -1042,6 +1169,16 @@ export default function Trials() {
                     dir="ltr"
                   />
                 </div>
+              </div>
+              <div>
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">توقيت الطالب (نص حر)</label>
+                <input 
+                  type="text" 
+                  value={editStudentTime} 
+                  onChange={(e) => setEditStudentTime(e.target.value)} 
+                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" 
+                  dir="ltr"
+                />
               </div>
               
               <div className="relative" ref={editDropdownRef}>
@@ -1061,22 +1198,30 @@ export default function Trials() {
                 />
                 {isEditTeacherDropdownOpen && filteredEditTeachersCombobox.length > 0 && (
                   <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
-                    {filteredEditTeachersCombobox.map((t) => (
-                      <li
-                        key={t.id}
-                        onClick={() => {
-                          setEditTeacherId(t.id);
-                          setEditTeacherSearch(t.full_name);
-                          setIsEditTeacherDropdownOpen(false);
-                        }}
-                        className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center gap-2"
-                      >
-                        <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
-                          {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
-                        </span>
-                        {t.full_name}
-                      </li>
-                    ))}
+                    {filteredEditTeachersCombobox.map((t) => {
+                      const count = teacherTrialCounts[t.id] || 0;
+                      return (
+                        <li
+                          key={t.id}
+                          onClick={() => {
+                            setEditTeacherId(t.id);
+                            setEditTeacherSearch(t.full_name);
+                            setIsEditTeacherDropdownOpen(false);
+                          }}
+                          className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center justify-between"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                              {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                            </span>
+                            <span>{t.full_name}</span>
+                          </div>
+                          <span className="text-[10px] bg-blue-900/40 text-blue-400 px-2 py-0.5 rounded font-bold">
+                            {count} نشط
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
@@ -1094,6 +1239,7 @@ export default function Trials() {
         </div>
       )}
 
+      {/* نافذة تأكيد الاشتراك */}
       {subscribingTrial && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.3)]">
@@ -1155,7 +1301,7 @@ export default function Trials() {
             </div>
           ) : null}
 
-          {/* 👈 أزرار المراسلة وإنتاج الفاتورة */}
+          {/* أزرار المراسلة وإنتاج الفاتورة متضمنة الشعار */}
           <div className="flex flex-col sm:flex-row gap-3 mt-4">
             <button onClick={() => sendToWhatsApp(accountMessage, accountingLink)} className="flex-1 bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] py-3 rounded-lg font-bold text-sm transition-colors">
               نسخ وفتح جروب الحسابات 💰
