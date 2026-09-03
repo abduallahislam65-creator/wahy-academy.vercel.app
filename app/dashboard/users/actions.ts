@@ -1,3 +1,4 @@
+// المسار: app/dashboard/users/actions.ts
 "use server";
 
 import { createClient } from '@supabase/supabase-js';
@@ -29,7 +30,7 @@ export async function createSystemUser(email: string, password: string, fullName
 
   if (authError) return { success: false, error: authError.message };
 
-  // 2. تسجيل المستخدم في جدول profiles مع تعيين created_at و is_active
+  // 2. تسجيل المستخدم في جدول profiles
   if (authData.user) {
     const { error: profileError } = await supabaseAdmin
       .from('profiles')
@@ -47,7 +48,7 @@ export async function createSystemUser(email: string, password: string, fullName
   return { success: true };
 }
 
-// دالة حذف مستخدم مع فك الارتباطات لمنع أخطاء Foreign Key Constraints
+// دالة حذف مستخدم مع فك كافة الارتباطات لمنع أخطاء Foreign Key Constraints
 export async function deleteSystemUser(userId: string) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -60,11 +61,16 @@ export async function deleteSystemUser(userId: string) {
     auth: { autoRefreshToken: false, persistSession: false }
   });
 
-  // فك الارتباطات في الجداول التابعة
-  await supabaseAdmin.from('students').update({ supervisor_id: null }).eq('supervisor_id', userId);
-  await supabaseAdmin.from('trials').update({ supervisor_id: null }).eq('supervisor_id', userId);
-  await supabaseAdmin.from('teachers').update({ supervisor_id: null }).eq('supervisor_id', userId);
-  await supabaseAdmin.from('expenses').update({ created_by: null }).eq('created_by', userId);
+  // فك الارتباطات في جميع الجداول المرتبطة بهذا المستخدم
+  await Promise.all([
+    supabaseAdmin.from('students').update({ supervisor_id: null }).eq('supervisor_id', userId),
+    supabaseAdmin.from('trials').update({ supervisor_id: null }).eq('supervisor_id', userId),
+    supabaseAdmin.from('teachers').update({ supervisor_id: null }).eq('supervisor_id', userId),
+    supabaseAdmin.from('expenses').update({ created_by: null }).eq('created_by', userId),
+    supabaseAdmin.from('student_invoices').update({ supervisor_id: null }).eq('supervisor_id', userId),
+    supabaseAdmin.from('teacher_payslips').update({ supervisor_id: null }).eq('supervisor_id', userId),
+    supabaseAdmin.from('supervisor_payslips').update({ supervisor_id: null }).eq('supervisor_id', userId)
+  ]);
 
   // 1. حذف السجل من جدول profiles
   const { error: profileError } = await supabaseAdmin
