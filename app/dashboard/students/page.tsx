@@ -10,7 +10,7 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
 );
 
-// 🛡️ درع الحماية
+// درع الحماية
 const studentSchema = z.object({
   fullName: z.string()
     .min(3, { message: 'اسم الطالب يجب أن يكون 3 حروف على الأقل' })
@@ -84,8 +84,9 @@ export default function Students() {
 
   const [invoiceStudent, setInvoiceStudent] = useState<any | null>(null);
   const [invoiceMessage, setInvoiceMessage] = useState('');
+  const [isSavingInvoice, setIsSavingInvoice] = useState(false);
 
-  // 👈 حالات التوقف المؤقت
+  // حالات التوقف المؤقت
   const [pausingStudent, setPausingStudent] = useState<any | null>(null);
   const [pauseStartDate, setPauseStartDate] = useState(new Date().toISOString().split('T')[0]);
   const [pauseExpectedReturn, setPauseExpectedReturn] = useState('');
@@ -481,7 +482,6 @@ export default function Students() {
     setInvoiceStudent(student);
   };
 
-  // 👈 دالة تصدير ملف إكسل CSV عربي سليم بنقرة واحدة
   const handleExportCSV = () => {
     if (filteredStudents.length === 0) {
       showToast('لا توجد بيانات لتصديرها', 'error');
@@ -519,11 +519,32 @@ export default function Students() {
     showToast('تم تصدير ملف الإكسل بنجاح! 📊', 'success');
   };
 
-  // 👈 توليد فواتير PDF احترافية مباشرة مع الشعار
-  const generatePDF = () => {
+  // تم التعديل هنا: حفظ الفاتورة في جدول student_invoices قبل إخراج الـ PDF
+  const generatePDF = async () => {
     if (!invoiceStudent) return;
+    setIsSavingInvoice(true);
+
     const hours = (invoiceStudent.sessions_count * invoiceStudent.session_duration) / 60;
     const total = hours * invoiceStudent.hourly_rate;
+
+    const { error } = await supabase.from('student_invoices').insert([{
+      student_id: invoiceStudent.id,
+      supervisor_id: currentUserId || null,
+      invoice_date: new Date().toISOString().split('T')[0],
+      total_hours: hours,
+      hourly_rate: invoiceStudent.hourly_rate || 0,
+      total_amount: total,
+      currency: 'USD',
+      status: invoiceStudent.billing_status || 'unpaid'
+    }]);
+
+    setIsSavingInvoice(false);
+
+    if (error) {
+      showToast('تنبيه: حدث خطأ أثناء أرشفة الفاتورة، سيتم فتح الطباعة', 'error');
+    } else {
+      showToast('تم تسجيل الفاتورة في سجل الحسابات بنجاح! 💾', 'success');
+    }
 
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
@@ -584,7 +605,6 @@ export default function Students() {
 
     printWindow.document.write(htmlContent);
     printWindow.document.close();
-    showToast('جاري تحضير الفاتورة للطباعة أو الحفظ PDF 📄', 'success');
   };
 
   const isReturnOverdue = (expectedReturnStr?: string) => {
@@ -890,7 +910,6 @@ export default function Students() {
         )}
       </div>
 
-      {/* نافذة تحديد بيانات التوقف المؤقت */}
       {pausingStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-orange-500/50 rounded-2xl p-6 w-full max-w-md shadow-[0_0_30px_rgba(249,115,22,0.25)]">
@@ -1037,8 +1056,12 @@ export default function Students() {
               <button onClick={() => { navigator.clipboard.writeText(invoiceMessage); showToast('تم نسخ الرسالة بنجاح!', 'success'); }} className="flex-1 bg-[#232936] hover:bg-[#323b4d] text-white font-bold py-3 rounded-lg text-sm transition-colors">
                 📋 نسخ الرسالة العربية
               </button>
-              <button onClick={generatePDF} className="flex-1 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 font-bold py-3 rounded-lg text-sm transition-colors flex justify-center items-center gap-2">
-                ⬇️ طباعة / حفظ PDF
+              <button 
+                onClick={generatePDF} 
+                disabled={isSavingInvoice}
+                className="flex-1 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 font-bold py-3 rounded-lg text-sm transition-colors flex justify-center items-center gap-2"
+              >
+                {isSavingInvoice ? 'جاري الحفظ...' : '⬇️ طباعة وحفظ PDF'}
               </button>
             </div>
           </div>
