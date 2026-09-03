@@ -85,6 +85,13 @@ export default function Students() {
   const [invoiceStudent, setInvoiceStudent] = useState<any | null>(null);
   const [invoiceMessage, setInvoiceMessage] = useState('');
 
+  // 👈 حالات التوقف المؤقت
+  const [pausingStudent, setPausingStudent] = useState<any | null>(null);
+  const [pauseStartDate, setPauseStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [pauseExpectedReturn, setPauseExpectedReturn] = useState('');
+  const [pauseReason, setPauseReason] = useState('');
+  const [pauseLoading, setPauseLoading] = useState(false);
+
   const [editTeacherSearch, setEditTeacherSearch] = useState('');
   const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
   const editDropdownRef = useRef<HTMLDivElement>(null);
@@ -281,13 +288,52 @@ export default function Students() {
   };
 
   const handleUpdateStatus = async (studentId: string, newStatus: string) => {
-    const { error } = await supabase.from('students').update({ status: newStatus }).eq('id', studentId);
+    if (newStatus === 'paused') {
+      const targetStudent = students.find(s => s.id === studentId);
+      if (targetStudent) {
+        setPausingStudent(targetStudent);
+        setPauseStartDate(new Date().toISOString().split('T')[0]);
+        setPauseExpectedReturn(targetStudent.pause_expected_return || '');
+        setPauseReason(targetStudent.pause_reason || '');
+        return;
+      }
+    }
+
+    const { error } = await supabase.from('students').update({ 
+      status: newStatus,
+      pause_start_date: null,
+      pause_expected_return: null,
+      pause_reason: null
+    }).eq('id', studentId);
+
     if (!error) {
       showToast('تم تحديث حالة الطالب بنجاح.', 'success');
       fetchStudents();
     } else {
       showToast('حدث خطأ أثناء التحديث.', 'error');
     }
+  };
+
+  const handleConfirmPause = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pausingStudent) return;
+    setPauseLoading(true);
+
+    const { error } = await supabase.from('students').update({
+      status: 'paused',
+      pause_start_date: pauseStartDate,
+      pause_expected_return: pauseExpectedReturn || null,
+      pause_reason: pauseReason || null
+    }).eq('id', pausingStudent.id);
+
+    if (!error) {
+      showToast('تم تسجيل التوقف المؤقت بنجاح ⏸️', 'success');
+      setPausingStudent(null);
+      fetchStudents();
+    } else {
+      showToast('حدث خطأ أثناء تسجيل التوقف.', 'error');
+    }
+    setPauseLoading(false);
   };
 
   const handleUpdateBilling = async (studentId: string, newBilling: string) => {
@@ -435,7 +481,45 @@ export default function Students() {
     setInvoiceStudent(student);
   };
 
-  // 👈 توليد فواتير PDF احترافية مباشرة عبر المتصفح بدون مكتبات خارجية
+  // 👈 دالة تصدير ملف إكسل CSV عربي سليم بنقرة واحدة
+  const handleExportCSV = () => {
+    if (filteredStudents.length === 0) {
+      showToast('لا توجد بيانات لتصديرها', 'error');
+      return;
+    }
+
+    const headers = ['اسم الطالب / الأسرة', 'المعلم', 'المواد', 'الأعمار', 'عدد الحصص', 'المدة (دقيقة)', 'سعر الساعة', 'تاريخ الاشتراك', 'حالة الدفع', 'الحالة', 'جروب WhatsApp', 'تاريخ بدء التوقف', 'تاريخ العودة المتوقع', 'سبب التوقف'];
+    
+    const rows = filteredStudents.map(s => [
+      `"${(s.student_name || '').replace(/"/g, '""')}"`,
+      `"${(s.teachers?.full_name || 'غير محدد').replace(/"/g, '""')}"`,
+      `"${(s.subjects || '').replace(/"/g, '""')}"`,
+      `"${(s.age || '').replace(/"/g, '""')}"`,
+      s.sessions_count || 0,
+      s.session_duration || 0,
+      s.hourly_rate || 0,
+      `"${s.subscription_date || ''}"`,
+      s.billing_status === 'paid' ? 'خالص' : 'متأخر',
+      s.status === 'active' ? 'نشط' : s.status === 'paused' ? 'متوقف' : 'منسحب',
+      `"${(s.family_group_link || '').replace(/"/g, '""')}"`,
+      `"${s.pause_start_date || ''}"`,
+      `"${s.pause_expected_return || ''}"`,
+      `"${(s.pause_reason || '').replace(/"/g, '""')}"`
+    ]);
+
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', `Wahy_Students_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('تم تصدير ملف الإكسل بنجاح! 📊', 'success');
+  };
+
+  // 👈 توليد فواتير PDF احترافية مباشرة مع الشعار
   const generatePDF = () => {
     if (!invoiceStudent) return;
     const hours = (invoiceStudent.sessions_count * invoiceStudent.session_duration) / 60;
@@ -456,6 +540,7 @@ export default function Students() {
         <style>
           body { font-family: Arial, sans-serif; padding: 40px; color: #333; max-width: 800px; margin: auto; }
           .header { text-align: center; border-bottom: 2px solid #C5A059; padding-bottom: 20px; margin-bottom: 30px; }
+          .logo { max-width: 90px; height: auto; margin-bottom: 12px; }
           .header h1 { color: #C5A059; margin: 0; font-size: 28px; }
           .header p { color: #666; margin: 5px 0 0; font-size: 14px; }
           .details { margin-bottom: 30px; }
@@ -468,6 +553,7 @@ export default function Students() {
       </head>
       <body>
         <div class="header">
+          <img src="/Logo.png" alt="Wahy Academy Logo" class="logo" onerror="this.style.display='none'" />
           <h1>Wahy Academy</h1>
           <p>Educational Subscription Invoice</p>
         </div>
@@ -499,6 +585,14 @@ export default function Students() {
     printWindow.document.write(htmlContent);
     printWindow.document.close();
     showToast('جاري تحضير الفاتورة للطباعة أو الحفظ PDF 📄', 'success');
+  };
+
+  const isReturnOverdue = (expectedReturnStr?: string) => {
+    if (!expectedReturnStr) return false;
+    const returnDate = new Date(expectedReturnStr);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return returnDate <= today;
   };
 
   return (
@@ -540,6 +634,11 @@ export default function Students() {
           </p>
         </div>
         <div className="flex gap-2">
+          {!showTrash && (
+            <button onClick={handleExportCSV} className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-emerald-600/20 text-emerald-400 border border-emerald-600/50 hover:bg-emerald-600 hover:text-white flex items-center gap-2">
+              <span>📊 تصدير Excel</span>
+            </button>
+          )}
           {showTrash && students.length > 0 && (
             <button onClick={handleEmptyTrash} disabled={bulkLoading} className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2">
               <span>🧨 تنظيف السلة</span>
@@ -685,7 +784,7 @@ export default function Students() {
           </h3>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-right min-w-[900px] text-xs sm:text-sm">
+          <table className="w-full text-right min-w-[950px] text-xs sm:text-sm">
             <thead className="bg-[#0d1015] text-[#6B7A90]">
               <tr>
                 <th className="p-4 w-12 text-center">
@@ -700,64 +799,79 @@ export default function Students() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#232936]">
-              {paginatedStudents.map((student) => (
-                <tr key={student.id} className={`hover:bg-[#1b212b]/50 ${student.status === 'stopped' ? 'opacity-60 grayscale' : ''} ${selectedStudents.includes(student.id) ? 'bg-[#C5A059]/10' : ''}`}>
-                  <td className="p-4 text-center">
-                    <input type="checkbox" checked={selectedStudents.includes(student.id)} onChange={() => handleSelectStudent(student.id)} className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" />
-                  </td>
-                  <td className="p-4 cursor-pointer" onClick={() => handleSelectStudent(student.id)}>
-                    <div className="font-bold text-white whitespace-nowrap">{student.student_name || 'بدون اسم'}</div>
-                    <div className="text-[10px] sm:text-xs text-gray-400 mt-1 whitespace-nowrap">
-                      {student.subjects || 'لم تحدد المادة'} {student.age ? `(العمر: ${student.age})` : ''}
-                    </div>
-                  </td>
-                  <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap flex items-center gap-1.5 h-full pt-6">
-                    {student.teachers && (
-                      <span className={`text-[9px] px-1.5 py-0.5 rounded ${student.teachers.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
-                        {student.teachers.gender === 'female' ? 'أستاذة' : 'أستاذ'}
-                      </span>
-                    )}
-                    {student.teachers?.full_name || 'غير محدد'}
-                  </td>
-                  <td className="p-4 text-center whitespace-nowrap">
-                    <div className="flex flex-col gap-1 items-center">
-                      <select value={student.billing_status} onChange={(e) => handleUpdateBilling(student.id, e.target.value)} disabled={showTrash} className={`px-2 py-1 rounded text-[10px] font-bold outline-none cursor-pointer border ${student.billing_status === 'paid' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : 'bg-red-900/40 text-red-400 border-red-900/50'}`}>
-                        <option value="paid">خالص 🟢</option>
-                        <option value="unpaid">متأخر 🔴</option>
-                      </select>
-                      <span className="text-[10px] text-gray-400 font-bold">السعر: {student.hourly_rate}</span>
-                    </div>
-                  </td>
-                  <td className="p-4 text-center whitespace-nowrap">
-                    <button onClick={() => openWhatsApp(student.family_group_link)} className="bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white px-3 py-1.5 rounded-lg transition-colors font-bold text-xs">
-                      مراسلة 💬
-                    </button>
-                  </td>
-                  <td className="p-4 text-center whitespace-nowrap">
-                    <select value={student.status} onChange={(e) => handleUpdateStatus(student.id, e.target.value)} disabled={showTrash} className={`px-2 py-1.5 rounded-lg text-xs font-bold outline-none cursor-pointer border ${student.status === 'active' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : student.status === 'paused' ? 'bg-orange-900/40 text-orange-400 border-orange-900/50' : 'bg-red-900/40 text-red-400 border-red-900/50'}`}>
-                      <option value="active">نشط 🟢</option>
-                      <option value="paused">متوقف 🟠</option>
-                      <option value="stopped">منسحب 🔴</option>
-                    </select>
-                  </td>
-                  <td className="p-4 text-center whitespace-nowrap">
-                    <div className="flex justify-center items-center gap-2">
-                      {!showTrash ? (
-                        <>
-                          <button onClick={() => openInvoiceModal(student)} title="إصدار فاتورة" className="bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white px-2.5 py-1.5 rounded-lg transition-colors font-bold text-xs">🧾 فاتورة</button>
-                          <button onClick={() => openEditModal(student)} title="تعديل بيانات الطالب" className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">✏️</button>
-                          <button onClick={() => handleToggleDelete(student.id, false)} title="نقل لسلة المحذوفات" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">🗑️</button>
-                        </>
-                      ) : (
-                        <>
-                          <button onClick={() => handleToggleDelete(student.id, true)} title="استرجاع الطالب" className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️</button>
-                          <button onClick={() => handleHardDeleteSingle(student.id)} title="حذف نهائي" className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌</button>
-                        </>
+              {paginatedStudents.map((student) => {
+                const overdueReturn = student.status === 'paused' && isReturnOverdue(student.pause_expected_return);
+                return (
+                  <tr key={student.id} className={`hover:bg-[#1b212b]/50 ${student.status === 'stopped' ? 'opacity-60 grayscale' : ''} ${selectedStudents.includes(student.id) ? 'bg-[#C5A059]/10' : ''}`}>
+                    <td className="p-4 text-center">
+                      <input type="checkbox" checked={selectedStudents.includes(student.id)} onChange={() => handleSelectStudent(student.id)} className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" />
+                    </td>
+                    <td className="p-4 cursor-pointer" onClick={() => handleSelectStudent(student.id)}>
+                      <div className="font-bold text-white whitespace-nowrap flex items-center gap-2">
+                        {student.student_name || 'بدون اسم'}
+                        {overdueReturn && (
+                          <span className="text-[10px] bg-red-900/40 text-red-400 border border-red-900/50 px-2 py-0.5 rounded-full font-bold animate-pulse">
+                            ⚠️ حان موعد العودة!
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] sm:text-xs text-gray-400 mt-1 whitespace-nowrap">
+                        {student.subjects || 'لم تحدد المادة'} {student.age ? `(العمر: ${student.age})` : ''}
+                      </div>
+                      {student.status === 'paused' && student.pause_expected_return && (
+                        <div className="text-[10px] text-orange-400 mt-0.5">
+                          تاريخ العودة: {student.pause_expected_return}
+                        </div>
                       )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap flex items-center gap-1.5 h-full pt-6">
+                      {student.teachers && (
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded ${student.teachers.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                          {student.teachers.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                        </span>
+                      )}
+                      {student.teachers?.full_name || 'غير محدد'}
+                    </td>
+                    <td className="p-4 text-center whitespace-nowrap">
+                      <div className="flex flex-col gap-1 items-center">
+                        <select value={student.billing_status} onChange={(e) => handleUpdateBilling(student.id, e.target.value)} disabled={showTrash} className={`px-2 py-1 rounded text-[10px] font-bold outline-none cursor-pointer border ${student.billing_status === 'paid' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : 'bg-red-900/40 text-red-400 border-red-900/50'}`}>
+                          <option value="paid">خالص 🟢</option>
+                          <option value="unpaid">متأخر 🔴</option>
+                        </select>
+                        <span className="text-[10px] text-gray-400 font-bold">السعر: {student.hourly_rate}</span>
+                      </div>
+                    </td>
+                    <td className="p-4 text-center whitespace-nowrap">
+                      <button onClick={() => openWhatsApp(student.family_group_link)} className="bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white px-3 py-1.5 rounded-lg transition-colors font-bold text-xs">
+                        مراسلة 💬
+                      </button>
+                    </td>
+                    <td className="p-4 text-center whitespace-nowrap">
+                      <select value={student.status} onChange={(e) => handleUpdateStatus(student.id, e.target.value)} disabled={showTrash} className={`px-2 py-1.5 rounded-lg text-xs font-bold outline-none cursor-pointer border ${student.status === 'active' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : student.status === 'paused' ? 'bg-orange-900/40 text-orange-400 border-orange-900/50' : 'bg-red-900/40 text-red-400 border-red-900/50'}`}>
+                        <option value="active">نشط 🟢</option>
+                        <option value="paused">متوقف 🟠</option>
+                        <option value="stopped">منسحب 🔴</option>
+                      </select>
+                    </td>
+                    <td className="p-4 text-center whitespace-nowrap">
+                      <div className="flex justify-center items-center gap-2">
+                        {!showTrash ? (
+                          <>
+                            <button onClick={() => openInvoiceModal(student)} title="إصدار فاتورة" className="bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white px-2.5 py-1.5 rounded-lg transition-colors font-bold text-xs">🧾 فاتورة</button>
+                            <button onClick={() => openEditModal(student)} title="تعديل بيانات الطالب" className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">✏️</button>
+                            <button onClick={() => handleToggleDelete(student.id, false)} title="نقل لسلة المحذوفات" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">🗑️</button>
+                          </>
+                        ) : (
+                          <>
+                            <button onClick={() => handleToggleDelete(student.id, true)} title="استرجاع الطالب" className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️</button>
+                            <button onClick={() => handleHardDeleteSingle(student.id)} title="حذف نهائي" className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌</button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           {paginatedStudents.length === 0 && (
@@ -775,6 +889,39 @@ export default function Students() {
           </div>
         )}
       </div>
+
+      {/* نافذة تحديد بيانات التوقف المؤقت */}
+      {pausingStudent && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+          <div className="bg-[#161a22] border border-orange-500/50 rounded-2xl p-6 w-full max-w-md shadow-[0_0_30px_rgba(249,115,22,0.25)]">
+            <h2 className="text-lg font-bold text-orange-400 mb-4 flex items-center gap-2">
+              ⏸️ جدولة التوقف المؤقت: {pausingStudent.student_name}
+            </h2>
+            <form onSubmit={handleConfirmPause} className="space-y-4">
+              <div>
+                <label className="block text-[#9BA5B5] text-xs font-bold mb-2">تاريخ بدء التوقف</label>
+                <input type="date" value={pauseStartDate} onChange={e=>setPauseStartDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-orange-500" required />
+              </div>
+              <div>
+                <label className="block text-[#9BA5B5] text-xs font-bold mb-2">تاريخ العودة المتوقع</label>
+                <input type="date" value={pauseExpectedReturn} onChange={e=>setPauseExpectedReturn(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-orange-500" />
+              </div>
+              <div>
+                <label className="block text-[#9BA5B5] text-xs font-bold mb-2">سبب التوقف</label>
+                <textarea value={pauseReason} onChange={e=>setPauseReason(e.target.value)} placeholder="مثال: سفر الأسرة، امتحانات دراسية..." className="w-full h-20 bg-[#0d1015] border border-[#232936] text-white p-3 rounded-lg text-sm outline-none focus:border-orange-500 resize-none" />
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button type="submit" disabled={pauseLoading} className="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-bold py-2.5 rounded-lg text-sm">
+                  {pauseLoading ? 'جاري الحفظ...' : 'تأكيد التوقف ⏸️'}
+                </button>
+                <button type="button" onClick={() => setPausingStudent(null)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white font-bold py-2.5 rounded-lg text-sm">
+                  إلغاء
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {editingStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
