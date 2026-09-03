@@ -8,10 +8,9 @@ export async function createSystemUser(email: string, password: string, fullName
   const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !supabaseServiceKey) {
-    return { success: false, error: 'المفتاح السري الفائق مفقود في Vercel' };
+    return { success: false, error: 'المفتاح السري SUPABASE_SERVICE_ROLE_KEY مفقود في متغيرات البيئة' };
   }
 
-  // 👈 إضافة دور admin ليتوافق مع الخزينة والمحاسبة
   const validRoles = ['master', 'admin', 'supervisor', 'teacher'];
   if (!validRoles.includes(role)) {
     return { success: false, error: 'تم رفض الطلب: الصلاحية غير معتمدة في النظام.' };
@@ -21,7 +20,7 @@ export async function createSystemUser(email: string, password: string, fullName
     auth: { autoRefreshToken: false, persistSession: false }
   });
 
-  // 1. إنشاء حساب الدخول
+  // 1. إنشاء حساب الدخول في Supabase Auth
   const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
     email,
     password,
@@ -30,11 +29,17 @@ export async function createSystemUser(email: string, password: string, fullName
 
   if (authError) return { success: false, error: authError.message };
 
-  // 2. تسجيل المستخدم في جدول الصلاحيات
+  // 2. تسجيل المستخدم في جدول profiles مع تعيين created_at و is_active
   if (authData.user) {
     const { error: profileError } = await supabaseAdmin
       .from('profiles')
-      .insert([{ id: authData.user.id, full_name: fullName, role: role }]);
+      .upsert([{ 
+        id: authData.user.id, 
+        full_name: fullName, 
+        role: role,
+        is_active: true,
+        created_at: new Date().toISOString()
+      }]);
 
     if (profileError) return { success: false, error: profileError.message };
   }
@@ -42,8 +47,42 @@ export async function createSystemUser(email: string, password: string, fullName
   return { success: true };
 }
 
-// 👈 دالة حذف مستخدم نهائياً من النظام (Auth + Profile)
+// دالة حذف مستخدم مع فك الارتباطات لمنع أخطاء Foreign Key Constraints
 export async function deleteSystemUser(userId: string) {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!supabaseUrl || !supabaseServiceKey) {
+    return { success: false, error: 'المفتاح السري مفقود في متغيرات البيئة' };
+  }
+
+  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
+    auth: { autoRefreshToken: false, persistSession: false }
+  });
+
+  // فك الارتباطات في الجداول التابعة
+  await supabaseAdmin.from('students').update({ supervisor_id: null }).eq('supervisor_id', userId);
+  await supabaseAdmin.from('trials').update({ supervisor_id: null }).eq('supervisor_id', userId);
+  await supabaseAdmin.from('teachers').update({ supervisor_id: null }).eq('supervisor_id', userId);
+  await supabaseAdmin.from('expenses').update({ created_by: null }).eq('created_by', userId);
+
+  // 1. حذف السجل من جدول profiles
+  const { error: profileError } = await supabaseAdmin
+    .from('profiles')
+    .delete()
+    .eq('id', userId);
+
+  if (profileError) return { success: false, error: profileError.message };
+
+  // 2. حذف الحساب من Supabase Auth
+  const { error: authError } = await supabaseAdmin.auth.admin.deleteUser(userId);
+  if (authError) return { success: false, error: authError.message };
+
+  return { success: true };
+}
+
+// دالة تفعيل/تعطيل الحساب
+export async function toggleUserStatus(userId: string, currentStatus: boolean) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -55,17 +94,11 @@ export async function deleteSystemUser(userId: string) {
     auth: { autoRefreshToken: false, persistSession: false }
   });
 
-  // 1. حذف المستخدم من المصادقة (Auth)
-  const { error: authError } = await supabaseAdmin.auth.admin.deleteUser(userId);
-  if (authError) return { success: false, error: authError.message };
-
-  // 2. حذف المستخدم من جدول البروفايل
-  const { error: profileError } = await supabaseAdmin
+  const { error } = await supabaseAdmin
     .from('profiles')
-    .delete()
+    .update({ is_active: !currentStatus })
     .eq('id', userId);
 
-  if (profileError) return { success: false, error: profileError.message };
-
+  if (error) return { success: false, error: error.message };
   return { success: true };
 }
