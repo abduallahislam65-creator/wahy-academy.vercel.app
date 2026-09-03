@@ -44,37 +44,34 @@ export default function DashboardHome() {
       }
     }
 
-    // ==========================================
-    // 2. 🚀 جلب الإحصائيات الحيوية عبر الدالة السيرفرية (RPC)
-    // هذا السطر يستبدل آلاف العمليات في المتصفح!
-    // ==========================================
+    // 2. جلب الإحصائيات الحيوية عبر الدالة السيرفرية
     const { data: statsData, error: statsError } = await supabase.rpc('get_dashboard_stats');
 
-    if (!statsError && statsData) {
-      // حساب معدل التحويل (النجاح) بناءً على إجمالي ترايلات الشهر
+    if (!statsError && statsData && statsData.length > 0) {
+      const currentStats = statsData[0];
       let calcSuccessRate = 0;
-      if (statsData.trials_this_month > 0) {
-        calcSuccessRate = Math.round((statsData.successful_trials_this_month / statsData.trials_this_month) * 100);
+      if (currentStats.trials_this_month > 0) {
+        calcSuccessRate = Math.round((currentStats.successful_trials_this_month / currentStats.trials_this_month) * 100);
       }
 
       setStats({
-        activeStudents: statsData.active_students || 0,
-        activeTeachers: statsData.active_teachers || 0,
-        monthlyTrials: statsData.trials_this_month || 0,
+        activeStudents: Number(currentStats.active_students) || 0,
+        activeTeachers: Number(currentStats.active_teachers) || 0,
+        monthlyTrials: Number(currentStats.trials_this_month) || 0,
         successRate: calcSuccessRate
       });
     }
 
-    // 3. آخر الاشتراكات (النبض)
+    // 3. آخر الاشتراكات (تم تصحيح الحقل إلى student_name)
     const { data: recent } = await supabase
       .from('students')
-      .select('full_name, created_at, teachers(full_name)')
+      .select('student_name, created_at, teachers(full_name)')
       .eq('status', 'active')
       .order('created_at', { ascending: false })
       .limit(4);
     if (recent) setRecentSuccesses(recent);
 
-    // 4. الترايلات المنسية (مضى موعدها ولم تتغير حالتها)
+    // 4. الترايلات المنسية
     const today = new Date();
     const todayStr = today.toISOString().split('T')[0];
     const { data: forgotten } = await supabase
@@ -92,7 +89,7 @@ export default function DashboardHome() {
   return (
     <div className="space-y-8 pb-12">
       
-      {/* رأس الصفحة الرئيسي (يتغير حسب الرتبة) */}
+      {/* رأس الصفحة الرئيسي */}
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-2xl font-bold text-gray-100">
@@ -111,7 +108,7 @@ export default function DashboardHome() {
         <div className="text-center py-20 text-[#C5A059] font-bold text-lg animate-pulse">جاري جمع الإحصائيات...</div>
       ) : (
         <>
-          {/* 🚀 منطقة الوصول السريع (Quick Actions) - تظهر للمشرفين فقط */}
+          {/* منطقة الوصول السريع للمشرفين */}
           {userRole !== 'master' && userRole !== 'admin' && (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <Link href="/dashboard/trials" className="bg-gradient-to-r from-blue-900/40 to-blue-800/20 hover:from-blue-800/50 hover:to-blue-700/30 border border-blue-900/50 rounded-xl p-4 flex items-center justify-between transition-all group shadow-sm">
@@ -138,7 +135,7 @@ export default function DashboardHome() {
             </div>
           )}
 
-          {/* 📊 المؤشرات الحيوية (KPIs) */}
+          {/* المؤشرات الحيوية (KPIs) */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="bg-[#161a22] border border-[#232936] rounded-xl p-6 shadow-lg flex flex-col items-center justify-center text-center relative overflow-hidden">
               <div className="absolute top-0 w-full h-1 bg-emerald-500"></div>
@@ -165,7 +162,7 @@ export default function DashboardHome() {
             </div>
           </div>
 
-          {/* 🔄 النبض والإنذارات */}
+          {/* الاشتراكات والمهام */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             
             {/* أحدث الاشتراكات */}
@@ -180,8 +177,8 @@ export default function DashboardHome() {
                   {recentSuccesses.map((student, idx) => (
                     <div key={idx} className="flex justify-between items-center bg-[#0d1015] p-3 rounded-lg border border-[#1b212b]">
                       <div>
-                        <div className="font-bold text-emerald-400 text-sm">{student.full_name}</div>
-                        <div className="text-xs text-gray-400 mt-1">مع: {student.teachers?.full_name}</div>
+                        <div className="font-bold text-emerald-400 text-sm">{student.student_name}</div>
+                        <div className="text-xs text-gray-400 mt-1">مع: {student.teachers?.full_name || 'غير محدد'}</div>
                       </div>
                       <div className="text-xs bg-emerald-900/30 text-emerald-500 px-2 py-1 rounded border border-emerald-900/50">طالب جديد</div>
                     </div>
