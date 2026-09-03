@@ -84,10 +84,10 @@ export default function Schedule() {
       setConflicts(conflictNames);
     }
 
-    // 2. جلب جميع الطلاب النشطين وغير المحذوفين
+    // 2. جلب جميع الطلاب النشطين وغير المحذوفين (تم تصحيح timesheet_link هنا)
     const { data: students } = await supabase
       .from('students')
-      .select('*, teachers(full_name, gender, hourly_rate, currency, spreadsheet_link, zoom_link, whatsapp_group_link)')
+      .select('*, teachers(full_name, gender, hourly_rate, currency, timesheet_link, zoom_link, whatsapp_group_link)')
       .eq('is_deleted', false);
     
     if (students) {
@@ -129,7 +129,6 @@ export default function Schedule() {
     setLoading(false);
   };
 
-  // دوال المراسلات الذكية
   const sendToWhatsApp = (text: string, link: string) => {
     navigator.clipboard.writeText(text);
     if(link && link.includes('http')) {
@@ -183,7 +182,6 @@ export default function Schedule() {
     }
   };
 
-  // 👈 حسابات جدول المعلم المختار
   const currentTeacher = useMemo(() => {
     return teachers.find(t => t.id === selectedTeacherId) || teachers[0];
   }, [teachers, selectedTeacherId]);
@@ -216,7 +214,6 @@ export default function Schedule() {
     return { activeHours, activeCount, pausedCount, stoppedCount, expectedCost };
   }, [currentTeacherStudents, currentTeacher]);
 
-  // 👈 نظرة عامة على أحمال جميع المعلمين
   const allTeachersWorkload = useMemo(() => {
     return teachers.map(t => {
       const tStudents = allStudents.filter(s => s.teacher_id === t.id);
@@ -288,7 +285,6 @@ export default function Schedule() {
           {/* ================= 1. غرفة العمليات اليومية ================= */}
           {activeTab === 'ops' && (
             <div className="space-y-6 animate-in fade-in">
-              {/* إنذار التضارب */}
               {conflicts.length > 0 && (
                 <div className="bg-red-900/20 text-red-400 p-4 rounded-xl conflict-glow flex items-center gap-3">
                   <span className="text-2xl">⚠️</span>
@@ -299,7 +295,6 @@ export default function Schedule() {
                 </div>
               )}
 
-              {/* رادار المهام المتأخرة */}
               {overdueTrials.length > 0 && (
                 <div className="bg-red-950/30 border border-red-900/50 rounded-xl shadow-lg p-5 relative overflow-hidden">
                   <div className="absolute top-0 right-0 w-1.5 h-full bg-red-600"></div>
@@ -332,9 +327,7 @@ export default function Schedule() {
                 </div>
               )}
 
-              {/* حصص اليوم والغد */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                {/* رادار اليوم */}
                 <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg p-6 relative overflow-hidden">
                   <div className="absolute top-0 right-0 w-1.5 h-full bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]"></div>
                   <h2 className="text-lg font-bold text-emerald-400 mb-4 flex items-center gap-2">
@@ -373,7 +366,6 @@ export default function Schedule() {
                   )}
                 </div>
 
-                {/* رادار الغد */}
                 <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg p-6 relative overflow-hidden">
                   <div className="absolute top-0 right-0 w-1.5 h-full bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.5)]"></div>
                   <h2 className="text-lg font-bold text-blue-400 mb-4 flex items-center gap-2">
@@ -401,7 +393,6 @@ export default function Schedule() {
                 </div>
               </div>
 
-              {/* رادار تجديد الاشتراكات */}
               <div className="bg-[#161a22] border border-[#C5A059]/50 rounded-xl shadow-lg p-6 relative overflow-hidden">
                 <div className="absolute top-0 right-0 w-1.5 h-full bg-[#C5A059] shadow-[0_0_10px_rgba(197,160,89,0.5)]"></div>
                 <h2 className="text-xl font-bold text-[#C5A059] mb-2 flex items-center gap-2">
@@ -441,7 +432,6 @@ export default function Schedule() {
           {/* ================= 2. جدول المعلمين المركزي ================= */}
           {activeTab === 'teachers_roster' && (
             <div className="space-y-6 animate-in fade-in">
-              {/* شريط اختيار المعلم */}
               <div className="bg-[#161a22] border border-[#232936] p-4 rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div className="flex items-center gap-3 w-full sm:w-auto">
                   <span className="text-lg">👨‍🏫</span>
@@ -457,12 +447,12 @@ export default function Schedule() {
                   </select>
                 </div>
 
-                {/* أزرار الوصول السريع للمعلم */}
                 {currentTeacher && (
                   <div className="flex flex-wrap gap-2 w-full sm:w-auto">
-                    {currentTeacher.spreadsheet_link && (
+                    {/* تم التعديل هنا لاستخدام timesheet_link */}
+                    {currentTeacher.timesheet_link && (
                       <a
-                        href={currentTeacher.spreadsheet_link}
+                        href={currentTeacher.timesheet_link}
                         target="_blank"
                         rel="noreferrer"
                         className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-600/40 px-3 py-2 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5"
@@ -494,7 +484,6 @@ export default function Schedule() {
                 )}
               </div>
 
-              {/* بطاقات المؤشرات للمعلم المختار */}
               {currentTeacher && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   <div className="bg-[#161a22] border border-blue-900/50 p-5 rounded-xl">
@@ -518,7 +507,6 @@ export default function Schedule() {
                 </div>
               )}
 
-              {/* جدول طلاب المعلم التفصيلي */}
               <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg overflow-hidden">
                 <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
                   <h3 className="font-bold text-sm text-gray-200">
@@ -587,7 +575,6 @@ export default function Schedule() {
                 </div>
               </div>
 
-              {/* لوحة المقارنة الشاملة لضغط العمل على جميع المعلمين */}
               <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg p-5">
                 <h3 className="font-bold text-sm text-gray-200 mb-4 flex items-center gap-2">
                   <span>📊</span> لوحة مقارنة أحمال المعلمين (لتسكين الطلاب الجدد والترايلات)
@@ -636,7 +623,6 @@ export default function Schedule() {
         </>
       )}
 
-      {/* مودال تجديد الاشتراك */}
       {renewingStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-md shadow-2xl">
