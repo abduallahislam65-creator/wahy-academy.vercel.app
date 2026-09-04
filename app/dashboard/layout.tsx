@@ -17,10 +17,11 @@ const BellIcon = () => (
 );
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const supabase = createBrowserClient(
+  // الحل السحري: وضع العميل داخل useState لمنع إعادة بنائه وتضييع الجلسة
+  const [supabase] = useState(() => createBrowserClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-  );
+  ));
 
   const router = useRouter();
   const pathname = usePathname();
@@ -127,13 +128,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   };
 
   const checkUser = async () => {
-    // 1. استخدام getUser لضمان الدقة ومنع حلقة الطرد الوهمية
     const { data: { user }, error } = await supabase.auth.getUser();
     
     if (error || !user) {
-      // 2. إذا لم يجد يوزر، ننظف الجلسة تماماً بدلاً من الطرد الأعمى
       await supabase.auth.signOut();
-      window.location.replace('/'); 
+      // تم التصحيح: الطرد الآن إلى صفحة الدخول وليس الرئيسية
+      window.location.replace('/login'); 
       return;
     }
     
@@ -143,7 +143,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       setIsMaster(masterOrAdmin);
       setCurrentUser(profile.full_name || 'موظف');
 
-      // 3. الجدار الأمني: حظر المشرفين من دخول الصفحات الحساسة
       const restrictedPaths = ['/dashboard/users', '/dashboard/finances'];
       if (!masterOrAdmin && restrictedPaths.some(p => pathname.startsWith(p))) {
         window.location.replace('/dashboard');
@@ -153,7 +152,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    window.location.href = '/';
+    window.location.href = '/login'; // توجيه لصفحة الدخول بعد تسجيل الخروج
   };
 
   const baseNavLinks = [
