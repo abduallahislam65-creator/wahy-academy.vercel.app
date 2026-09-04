@@ -1,15 +1,18 @@
 "use client";
 
 import { useState } from 'react';
-import { createBrowserClient } from '@supabase/ssr'; // استخدام عميل المتصفح المتوافق مع SSR
+import { createBrowserClient } from '@supabase/ssr';
+import { useRouter } from 'next/navigation';
 
 export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  
+  // تعريف الراوتر الخاص بـ Next.js
+  const router = useRouter();
 
-  // تهيئة عميل Supabase الخاص بالمتصفح لإدارة الكوكيز بشكل صحيح
   const supabase = createBrowserClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
@@ -26,8 +29,10 @@ export default function Login() {
       setErrorMsg('البيانات غير صحيحة، يرجى التأكد من البريد أو كلمة المرور.');
       setLoading(false);
     } else {
-      // الحل الجذري: توجيه مباشر للمتصفح يجبر الـ Middleware على قراءة الجلسة الجديدة
-      window.location.href = '/dashboard';
+      // 1. تحديث الخادم لإجباره على قراءة الكوكيز الجديدة الخاصة بالجلسة
+      router.refresh();
+      // 2. التوجيه الآمن للوحة التحكم
+      router.push('/dashboard');
     }
   };
 
