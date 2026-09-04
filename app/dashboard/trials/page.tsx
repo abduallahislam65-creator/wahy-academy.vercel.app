@@ -70,6 +70,7 @@ export default function Trials() {
   const [accountMessage, setAccountMessage] = useState('');
   
   const [invoiceData, setInvoiceData] = useState<any>(null);
+  const [isSavingInvoice, setIsSavingInvoice] = useState(false);
 
   const [editingTrial, setEditingTrial] = useState<any | null>(null);
   const [editStudentInfo, setEditStudentInfo] = useState('');
@@ -92,7 +93,6 @@ export default function Trials() {
     setTimeout(() => setToast({ msg: '', type: null }), 3000);
   };
 
-  // طلب إذن الإشعارات من المتصفح عند بدء التشغيل
   useEffect(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
       if (Notification.permission === 'default') {
@@ -101,14 +101,12 @@ export default function Trials() {
     }
   }, []);
 
-  // ⏰ رادار فحص الترايلات والتنبيه المسبق بـ 15 دقيقة بتوقيت القاهرة
   useEffect(() => {
     const checkUpcomingTrials = () => {
       if (typeof window === 'undefined' || !('Notification' in window)) return;
       if (Notification.permission !== 'granted') return;
 
       const now = new Date();
-      // تحويل الوقت الحالي إلى توقيت القاهرة
       const cairoDateStr = now.toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
       const cairoTimeStr = now.toLocaleTimeString('en-GB', { timeZone: 'Africa/Cairo', hour12: false });
       const [cHours, cMinutes] = cairoTimeStr.split(':').map(Number);
@@ -123,7 +121,6 @@ export default function Trials() {
         const trialTotalMinutes = tHours * 60 + tMinutes;
         const diff = trialTotalMinutes - currentCairoTotalMinutes;
 
-        // التنبيه قبل الموعد بـ 0 إلى 15 دقيقة
         if (diff >= 0 && diff <= 15 && !notifiedTrialsRef.current.has(trial.id)) {
           notifiedTrialsRef.current.add(trial.id);
 
@@ -137,7 +134,7 @@ export default function Trials() {
       });
     };
 
-    const intervalId = setInterval(checkUpcomingTrials, 30000); // فحص كل 30 ثانية
+    const intervalId = setInterval(checkUpcomingTrials, 30000);
     return () => clearInterval(intervalId);
   }, [trials]);
 
@@ -246,7 +243,6 @@ export default function Trials() {
     if (data) setTrials(data);
   };
 
-  // 👈 حساب أعباء الترايلات الحالية لكل معلم
   const teacherTrialCounts = useMemo(() => {
     const counts: { [key: string]: number } = {};
     trials.forEach(t => {
@@ -450,11 +446,9 @@ export default function Trials() {
     }
 
     const validatedData = validation.data;
-    
     const uniqueId = `TR-${Date.now()}`; 
     const selectedTeacher = teachers.find(t => t.id === validatedData.teacherId);
 
-    // 👈 حفظ الحقول متوافقة تماماً مع الجدول وغرفة العمليات
     const { error } = await supabase.from('trials').insert([{ 
       id: uniqueId, 
       supervisor_id: currentUserId,
@@ -628,7 +622,9 @@ export default function Trials() {
     const titleAr = subscribingTrial.teachers?.gender === 'female' ? 'أستاذة' : 'أستاذ';
     const msg = `🍀 اسم الأسرة:  ${subscribingTrial.student_name}\n🍀 المعلم: ${titleAr} ${subscribingTrial.teachers?.full_name}\n🍀 عدد الحصص: ${sessionsCount} (شهري)\n🍀 مدة كل حصة: ${sessionDuration} دقيقة\n🍀 سعر الساعه: ${hourlyRate}\n🍀 تاريخ الاشتراك: ${new Date(subscriptionDate).toLocaleDateString('en-GB')}`;
     
+    // حفظ بيانات الفاتورة متضمنة معرف الطالب الجديد لأرشفتها
     setInvoiceData({
+      student_id: newStudent.id,
       student_name: subscribingTrial.student_name || 'بدون اسم',
       teachers: subscribingTrial.teachers,
       sessions_count: parseInt(sessionsCount),
@@ -651,7 +647,6 @@ export default function Trials() {
     }
   };
 
-  // 👈 دالة تصدير بيانات الترايلات إلى Excel
   const handleExportCSV = () => {
     if (filteredTrials.length === 0) {
       showToast('لا توجد بيانات لتصديرها', 'error');
@@ -684,11 +679,28 @@ export default function Trials() {
     showToast('تم تصدير ملف إكسل الترايلات بنجاح! 📊', 'success');
   };
 
-  // 👈 دالة توليد الفاتورة متضمنة الشعار الرسمي
-  const generatePDF = () => {
+  // أرشفة الفاتورة في جدول student_invoices ثم الطباعة
+  const generatePDF = async () => {
     if (!invoiceData) return;
+    setIsSavingInvoice(true);
+
     const hours = (invoiceData.sessions_count * invoiceData.session_duration) / 60;
     const total = hours * invoiceData.hourly_rate;
+
+    if (invoiceData.student_id) {
+      await supabase.from('student_invoices').insert([{
+        student_id: invoiceData.student_id,
+        supervisor_id: currentUserId || null,
+        invoice_date: new Date().toISOString().split('T')[0],
+        total_hours: hours,
+        hourly_rate: invoiceData.hourly_rate || 0,
+        total_amount: total,
+        currency: 'USD',
+        status: 'paid'
+      }]);
+    }
+
+    setIsSavingInvoice(false);
 
     const printWindow = window.open('', '_blank');
     if (!printWindow) {
@@ -749,7 +761,7 @@ export default function Trials() {
 
     printWindow.document.write(htmlContent);
     printWindow.document.close();
-    showToast('جاري تحضير الفاتورة للطباعة أو الحفظ PDF 📄', 'success');
+    showToast('تم حفظ الفاتورة وطباعتها بنجاح 📄', 'success');
   };
 
   const isOverdue = (dateStr: string) => {
@@ -868,7 +880,6 @@ export default function Trials() {
                 <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
               </div>
               
-              {/* اختيار المعلم مع عرض عدد الترايلات الحالية */}
               <div className="col-span-1 relative" ref={dropdownRef}>
                 <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم (مع الضغط الحالي)</label>
                 <input
@@ -887,7 +898,7 @@ export default function Trials() {
                 {isTeacherDropdownOpen && filteredTeachersCombobox.length > 0 && (
                   <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
                     {filteredTeachersCombobox.map((t) => {
-                      const currentCount = teacherTrialCounts[t.id] || 0;
+                      const count = teacherTrialCounts[t.id] || 0;
                       return (
                         <li
                           key={t.id}
@@ -905,11 +916,11 @@ export default function Trials() {
                             <span>{t.full_name}</span>
                           </div>
                           <span className={`text-[10px] px-2 py-0.5 rounded font-bold ${
-                            currentCount === 0 ? 'bg-emerald-900/40 text-emerald-400' :
-                            currentCount < 3 ? 'bg-blue-900/40 text-blue-400' :
+                            count === 0 ? 'bg-emerald-900/40 text-emerald-400' :
+                            count < 3 ? 'bg-blue-900/40 text-blue-400' :
                             'bg-orange-900/40 text-orange-400'
                           }`}>
-                            {currentCount} ترايل نشط
+                            {count} ترايل نشط
                           </span>
                         </li>
                       );
@@ -1131,7 +1142,6 @@ export default function Trials() {
         )}
       </div>
 
-      {/* نافذة تعديل الترايل */}
       {editingTrial && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto">
@@ -1239,7 +1249,6 @@ export default function Trials() {
         </div>
       )}
 
-      {/* نافذة تأكيد الاشتراك */}
       {subscribingTrial && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.3)]">
@@ -1301,13 +1310,16 @@ export default function Trials() {
             </div>
           ) : null}
 
-          {/* أزرار المراسلة وإنتاج الفاتورة متضمنة الشعار */}
           <div className="flex flex-col sm:flex-row gap-3 mt-4">
             <button onClick={() => sendToWhatsApp(accountMessage, accountingLink)} className="flex-1 bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] py-3 rounded-lg font-bold text-sm transition-colors">
               نسخ وفتح جروب الحسابات 💰
             </button>
-            <button onClick={generatePDF} className="flex-1 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 py-3 rounded-lg font-bold text-sm transition-colors">
-              🧾 طباعة / حفظ الفاتورة (PDF)
+            <button 
+              onClick={generatePDF} 
+              disabled={isSavingInvoice}
+              className="flex-1 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 py-3 rounded-lg font-bold text-sm transition-colors"
+            >
+              {isSavingInvoice ? 'جاري الأرشفة...' : '🧾 طباعة وحفظ الفاتورة (PDF)'}
             </button>
           </div>
         </div>
