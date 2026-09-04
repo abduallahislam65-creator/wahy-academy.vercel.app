@@ -28,34 +28,22 @@ export async function middleware(request: NextRequest) {
     }
   );
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
+  // استخدام getSession هنا يحل مشكلة الـ Edge Runtime في Vercel لأنه لا يتطلب اتصالاً بقاعدة البيانات
+  const { data: { session } } = await supabase.auth.getSession();
   const pathname = request.nextUrl.pathname;
 
-  // 1. إذا كان غير مسجل وحاول دخول لوحة القيادة، توجيهه لصفحة تسجيل الدخول
-  if (pathname.startsWith('/dashboard') && !user) {
+  // 1. إذا لم يكن هناك جلسة وحاول الدخول للوحة التحكم، اطرده للرئيسية
+  if (pathname.startsWith('/dashboard') && !session) {
     const url = request.nextUrl.clone();
-    url.pathname = '/login'; // تم التصحيح ليوجهك لصفحة الدخول وليس الرئيسية
-    
-    const redirectResponse = NextResponse.redirect(url);
-    supabaseResponse.cookies.getAll().forEach((cookie) => {
-      redirectResponse.cookies.set(cookie.name, cookie.value, cookie);
-    });
-    return redirectResponse;
+    url.pathname = '/';
+    return NextResponse.redirect(url);
   }
 
-  // 2. إذا كان مسجلاً وحاول فتح صفحة الدخول أو الرئيسية، وجهه للوحة
-  if ((pathname === '/login' || pathname === '/') && user) {
+  // 2. إذا كانت هناك جلسة وحاول فتح صفحة تسجيل الدخول، وجهه للوحة
+  if (pathname === '/' && session) {
     const url = request.nextUrl.clone();
     url.pathname = '/dashboard';
-    
-    const redirectResponse = NextResponse.redirect(url);
-    supabaseResponse.cookies.getAll().forEach((cookie) => {
-      redirectResponse.cookies.set(cookie.name, cookie.value, cookie);
-    });
-    return redirectResponse;
+    return NextResponse.redirect(url);
   }
 
   return supabaseResponse;
