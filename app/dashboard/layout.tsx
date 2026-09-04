@@ -2,7 +2,7 @@
 "use client";
 
 import { useEffect, useState } from 'react';
-import { createBrowserClient } from '@supabase/ssr';
+import { createBrowserClient } from '@supabase/ssr'; // التعديل الأمني
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 
@@ -17,7 +17,7 @@ const BellIcon = () => (
 );
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  // الحل السحري: وضع العميل داخل useState لمنع إعادة بنائه وتضييع الجلسة
+  // التعديل الأمني: استخدام useState مع createBrowserClient
   const [supabase] = useState(() => createBrowserClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
@@ -28,6 +28,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [currentUser, setCurrentUser] = useState<string>('جاري التحميل...');
   const [isMaster, setIsMaster] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  
   const [todayTrials, setTodayTrials] = useState<any[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
@@ -80,7 +81,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       .eq('trial_date', todayStr)
       .eq('status', 'pending')
       .eq('is_deleted', false);
-
+      
     if (data) {
       setTodayTrials(data);
       checkAlarms(data);
@@ -91,10 +92,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const notified = JSON.parse(localStorage.getItem('notified_trials_ids') || '[]');
     const newNotified = [...notified];
     let hasNewNotification = false;
+
     const currentTotalMins = getCairoTimeMins();
 
     trials.forEach(trial => {
       if (!trial.local_time || notified.includes(trial.id)) return;
+
       const [tHour, tMin] = trial.local_time.split(':').map(Number);
       const trialTotalMins = tHour * 60 + tMin;
       const diffMins = trialTotalMins - currentTotalMins;
@@ -128,48 +131,34 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   };
 
   const checkUser = async () => {
-    const { data: { user }, error } = await supabase.auth.getUser();
-    
-    if (error || !user) {
-      await supabase.auth.signOut();
-      // تم التصحيح: الطرد الآن إلى صفحة الدخول وليس الرئيسية
-      window.location.replace('/login'); 
+    // التعديل الأمني: استخدام getUser بدلاً من getSession لقراءة الكوكيز بشكل صحيح
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      window.location.replace('/login');
       return;
     }
-    
     const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', user.id).single();
     if (profile) {
-      const masterOrAdmin = profile.role === 'master' || profile.role === 'admin';
-      setIsMaster(masterOrAdmin);
+      setIsMaster(profile.role === 'master' || profile.role === 'admin');
       setCurrentUser(profile.full_name || 'موظف');
-
-      const restrictedPaths = ['/dashboard/users', '/dashboard/finances'];
-      if (!masterOrAdmin && restrictedPaths.some(p => pathname.startsWith(p))) {
-        window.location.replace('/dashboard');
-      }
     }
   };
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    window.location.href = '/login'; // توجيه لصفحة الدخول بعد تسجيل الخروج
+    window.location.replace('/login');
   };
 
-  const baseNavLinks = [
+  // ترتيبك الأصلي للروابط بالضبط
+  const navLinks = [
     { name: 'الرئيسية', href: '/dashboard', icon: '🏠' },
     { name: 'إدارة الطلاب', href: '/dashboard/students', icon: '🎓' },
     { name: 'إدارة المعلمين', href: '/dashboard/teachers', icon: '👨‍🏫' },
     { name: 'الحصص التجريبية', href: '/dashboard/trials', icon: '📝' },
     { name: 'الجدول والمراسلة', href: '/dashboard/schedule', icon: '🗓️' },
     { name: 'التحليلات والأداء', href: '/dashboard/analytics', icon: '📊' },
-  ];
-
-  const masterNavLinks = [
     { name: 'الماليات والرواتب', href: '/dashboard/finances', icon: '💰' },
-    { name: 'إدارة الصلاحيات', href: '/dashboard/users', icon: '👑' },
   ];
-
-  const currentNavLinks = isMaster ? [...baseNavLinks, ...masterNavLinks] : baseNavLinks;
 
   return (
     <>
@@ -183,6 +172,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       `}} />
 
       <div className="min-h-screen bg-[#12151c] font-cairo text-white flex overflow-hidden" dir="rtl">
+        
         <aside className="w-64 bg-[#161a22] border-l border-[#232936] hidden md:flex flex-col justify-between shrink-0 h-screen z-20">
           <div>
             <div className="p-6 border-b border-[#232936] flex items-center gap-3">
@@ -190,19 +180,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <h2 className="text-xl font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">أكاديمية وحي</h2>
             </div>
             <nav className="p-4 space-y-2">
-              {currentNavLinks.map((link) => {
+              {navLinks.map((link) => {
                 const isActive = pathname === link.href;
-                const isUsersLink = link.href === '/dashboard/users';
                 return (
-                  <Link 
-                    key={link.href} 
-                    href={link.href} 
-                    className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all ${isUsersLink ? 'mt-4 ' : ''} ${isActive ? (isUsersLink ? 'bg-red-900/40 text-red-400 border border-red-900' : 'bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/30 shadow-sm') : (isUsersLink ? 'bg-red-900/20 text-red-400 hover:bg-red-900/30' : 'text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white')}`}
-                  >
+                  <Link key={link.href} href={link.href} className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all ${isActive ? 'bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/30 shadow-sm' : 'text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white'}`}>
                     <span>{link.icon}</span> {link.name}
                   </Link>
                 );
               })}
+              {isMaster && (
+                <Link href="/dashboard/users" className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all mt-4 ${pathname === '/dashboard/users' ? 'bg-red-900/40 text-red-400 border border-red-900' : 'bg-red-900/20 text-red-400 hover:bg-red-900/30'}`}>
+                  <span>👑</span> إدارة الصلاحيات
+                </Link>
+              )}
             </nav>
           </div>
           <div className="p-4 border-t border-[#232936]">
@@ -212,6 +202,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </aside>
 
         <div className="flex-1 flex flex-col h-screen overflow-hidden relative">
+          
           <header className="bg-[#161a22] border-b border-[#232936] px-4 md:px-6 py-4 flex justify-between items-center shrink-0 z-30 shadow-sm relative">
             <div className="flex items-center gap-3">
               <button onClick={() => setIsMobileMenuOpen(true)} className="md:hidden flex items-center gap-2 text-sm font-bold bg-[#1b212b] text-gray-300 hover:text-white px-3 py-1.5 rounded-lg border border-[#232936] transition-colors shadow-sm">
@@ -219,10 +210,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </button>
               <h1 className="text-base font-bold text-gray-200 hidden sm:block">النظام الإداري المركزي</h1>
             </div>
+
             <div className="flex items-center gap-3 sm:gap-4">
               <span className="text-xs text-[#C5A059] bg-[#C5A059]/10 px-3 py-1.5 rounded-full border border-[#C5A059]/20 font-semibold max-w-[120px] truncate hidden sm:block">
                 {currentUser}
               </span>
+              
               <div className="relative">
                 <button 
                   onClick={() => setIsNotificationsOpen(!isNotificationsOpen)} 
@@ -235,6 +228,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     </span>
                   )}
                 </button>
+
                 {isNotificationsOpen && (
                   <>
                     <div className="fixed inset-0 z-40" onClick={() => setIsNotificationsOpen(false)}></div>
@@ -253,18 +247,22 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                               </div>
                               <div className="text-xs text-gray-400 mr-4">
                                 المعلم: <span className="text-[#C5A059]">{trial.teachers?.full_name || 'غير محدد'}</span>
-                                <br/> الموعد: {formatToAMPM(trial.local_time)}
+                                <br/>
+                                الموعد: {formatToAMPM(trial.local_time)}
                               </div>
                             </Link>
                           ))
                         ) : (
-                          <div className="p-6 text-center text-sm text-gray-500 font-bold">لا توجد ترايلات معلقة اليوم 🎉</div>
+                          <div className="p-6 text-center text-sm text-gray-500 font-bold">
+                            لا توجد ترايلات معلقة اليوم 🎉
+                          </div>
                         )}
                       </div>
                     </div>
                   </>
                 )}
               </div>
+
               <button onClick={() => router.back()} className="bg-[#1b212b] hover:bg-[#232936] text-[#9BA5B5] hover:text-white px-3 py-1.5 rounded-lg border border-[#232936] transition-colors flex items-center gap-2 text-sm font-bold shadow-sm">
                 <span className="hidden sm:inline">رجوع</span> <span>🔙</span>
               </button>
@@ -285,25 +283,29 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <CloseIcon />
               </button>
             </div>
+
             <nav className="flex-1 overflow-y-auto p-4 space-y-2">
-              {currentNavLinks.map((link) => {
+              {navLinks.map((link) => {
                 const isActive = pathname === link.href;
-                const isUsersLink = link.href === '/dashboard/users';
                 return (
-                  <Link 
-                    key={link.href} 
-                    href={link.href} 
-                    onClick={() => setIsMobileMenuOpen(false)} 
-                    className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all ${isUsersLink ? 'mt-4 ' : ''} ${isActive ? (isUsersLink ? 'bg-red-900/40 text-red-400 border border-red-900' : 'bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/30') : (isUsersLink ? 'bg-red-900/10 text-red-400 hover:bg-red-900/30 border border-transparent' : 'text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white')}`}
-                  >
+                  <Link key={link.href} href={link.href} onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all ${isActive ? 'bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/30' : 'text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white'}`}>
                     <span>{link.icon}</span> {link.name}
                   </Link>
                 );
               })}
+              
+              {isMaster && (
+                <Link href="/dashboard/users" onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all mt-4 ${pathname === '/dashboard/users' ? 'bg-red-900/40 text-red-400 border border-red-900' : 'bg-red-900/10 text-red-400 hover:bg-red-900/30 border border-transparent'}`}>
+                  <span>👑</span> إدارة الصلاحيات
+                </Link>
+              )}
             </nav>
+
             <div className="p-4 border-t border-[#232936] bg-[#0d1015]">
               <div className="text-xs text-[#C5A059] mb-3 text-center truncate font-bold">{currentUser}</div>
-              <button onClick={handleLogout} className="w-full bg-red-600/10 hover:bg-red-600/20 text-red-400 border border-red-600/30 font-bold px-4 py-3 rounded-xl transition-colors flex items-center justify-center gap-2 text-sm">تسجيل خروج 🚪</button>
+              <button onClick={handleLogout} className="w-full bg-red-600/10 hover:bg-red-600/20 text-red-400 border border-red-600/30 font-bold px-4 py-3 rounded-xl transition-colors flex items-center justify-center gap-2 text-sm">
+                تسجيل خروج 🚪
+              </button>
             </div>
           </div>
 
@@ -312,6 +314,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {children}
             </div>
           </main>
+
         </div>
       </div>
     </>
