@@ -1,19 +1,19 @@
 "use client";
 
 import { useState } from 'react';
-import { createClient } from '@supabase/supabase-js';
-import { useRouter } from 'next/navigation';
-
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-const supabase = createClient(supabaseUrl, supabaseKey);
+import { createBrowserClient } from '@supabase/ssr'; // استخدام عميل المتصفح المتوافق مع SSR
 
 export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const router = useRouter();
+
+  // تهيئة عميل Supabase الخاص بالمتصفح لإدارة الكوكيز بشكل صحيح
+  const supabase = createBrowserClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+  );
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -26,7 +26,8 @@ export default function Login() {
       setErrorMsg('البيانات غير صحيحة، يرجى التأكد من البريد أو كلمة المرور.');
       setLoading(false);
     } else {
-      router.push('/dashboard');
+      // الحل الجذري: توجيه مباشر للمتصفح يجبر الـ Middleware على قراءة الجلسة الجديدة
+      window.location.href = '/dashboard';
     }
   };
 
