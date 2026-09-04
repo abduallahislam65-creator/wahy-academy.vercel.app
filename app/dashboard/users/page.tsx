@@ -2,15 +2,17 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { createBrowserClient } from '@supabase/ssr';
 import { createSystemUser, deleteSystemUser, toggleUserStatus } from './actions';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-);
-
 export default function UsersMasterRoom() {
+  const [supabase] = useState(() =>
+    createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    )
+  );
+
   const [profiles, setProfiles] = useState<any[]>([]);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -24,7 +26,7 @@ export default function UsersMasterRoom() {
   const [editRole, setEditRole] = useState('supervisor');
   const [actionId, setActionId] = useState<string | null>(null);
 
-  const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
+  const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' | null }>({ msg: '', type: null });
 
   const showToast = (msg: string, type: 'success' | 'error') => {
     setToast({ msg, type });
@@ -42,8 +44,12 @@ export default function UsersMasterRoom() {
       if (data && (data.role === 'master' || data.role === 'admin')) {
         setIsMaster(true);
         fetchProfiles();
-      } else setIsMaster(false);
-    } else setIsMaster(false);
+      } else {
+        setIsMaster(false);
+      }
+    } else {
+      setIsMaster(false);
+    }
   };
 
   const fetchProfiles = async () => {
@@ -58,7 +64,10 @@ export default function UsersMasterRoom() {
     const result = await createSystemUser(email.trim(), password, fullName.trim(), role);
     if (result.success) {
       showToast('تم إنشاء الحساب بنجاح! 👑', 'success');
-      setFullName(''); setEmail(''); setPassword(''); fetchProfiles();
+      setFullName('');
+      setEmail('');
+      setPassword('');
+      fetchProfiles();
     } else {
       showToast('حدث خطأ: ' + result.error, 'error');
     }
@@ -71,10 +80,10 @@ export default function UsersMasterRoom() {
     const { error } = await supabase.from('profiles').update({ full_name: editName, role: editRole }).eq('id', editingUser.id);
     if (error) {
       showToast('خطأ أثناء التعديل: ' + error.message, 'error');
-    } else { 
-      showToast('تم تحديث البيانات بنجاح! ✅', 'success'); 
-      setEditingUser(null); 
-      fetchProfiles(); 
+    } else {
+      showToast('تم تحديث البيانات بنجاح! ✅', 'success');
+      setEditingUser(null);
+      fetchProfiles();
     }
   };
 
@@ -92,7 +101,7 @@ export default function UsersMasterRoom() {
 
   const handleDeleteUser = async (userId: string, name: string) => {
     if (!confirm(`تحذير أمني خطير 🚨: هل أنت متأكد من حذف المستخدم "${name}" نهائياً من النظام؟ لن يستطيع الدخول مجدداً.`)) return;
-    
+
     setActionId(userId);
     const result = await deleteSystemUser(userId);
     if (result.success) {
@@ -209,16 +218,16 @@ export default function UsersMasterRoom() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#232936]">
-              {profiles.map(p => (
+              {profiles.map((p) => (
                 <tr key={p.id} className="hover:bg-[#1b212b]/50">
                   <td className="p-4 font-bold text-white flex items-center gap-2">
                     <span className="text-base">👤</span> {p.full_name}
                   </td>
                   <td className="p-4 text-center">
                     <span className={`px-3 py-1 rounded-full text-xs font-bold border ${
-                      p.role === 'master' ? 'bg-red-900/30 text-red-400 border-red-900/50' : 
-                      p.role === 'admin' ? 'bg-purple-900/30 text-purple-400 border-purple-900/50' : 
-                      p.role === 'teacher' ? 'bg-blue-900/30 text-blue-400 border-blue-900/50' : 
+                      p.role === 'master' ? 'bg-red-900/30 text-red-400 border-red-900/50' :
+                      p.role === 'admin' ? 'bg-purple-900/30 text-purple-400 border-purple-900/50' :
+                      p.role === 'teacher' ? 'bg-blue-900/30 text-blue-400 border-blue-900/50' :
                       'bg-orange-900/30 text-orange-400 border-orange-900/50'
                     }`}>
                       {p.role === 'master' ? 'مدير عام 👑' : p.role === 'admin' ? 'مسؤول مالي 💼' : p.role === 'teacher' ? 'معلم 👨‍🏫' : 'مشرف 👔'}
@@ -229,8 +238,8 @@ export default function UsersMasterRoom() {
                       onClick={() => handleToggleStatus(p.id, p.is_active !== false)}
                       disabled={actionId === p.id}
                       className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
-                        p.is_active !== false 
-                          ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50 hover:bg-emerald-800/40' 
+                        p.is_active !== false
+                          ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50 hover:bg-emerald-800/40'
                           : 'bg-gray-800 text-gray-400 border-gray-700 hover:bg-gray-700'
                       }`}
                     >
@@ -239,15 +248,15 @@ export default function UsersMasterRoom() {
                   </td>
                   <td className="p-4 text-center">
                     <div className="flex justify-center items-center gap-2">
-                      <button 
-                        onClick={() => { setEditingUser(p); setEditName(p.full_name); setEditRole(p.role); }} 
+                      <button
+                        onClick={() => { setEditingUser(p); setEditName(p.full_name); setEditRole(p.role); }}
                         className="bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/40 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"
                       >
                         تعديل ✏️
                       </button>
-                      <button 
+                      <button
                         disabled={actionId === p.id}
-                        onClick={() => handleDeleteUser(p.id, p.full_name)} 
+                        onClick={() => handleDeleteUser(p.id, p.full_name)}
                         className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/40 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors"
                       >
                         {actionId === p.id ? '...' : 'حذف 🗑️'}
