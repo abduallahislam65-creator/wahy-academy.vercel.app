@@ -34,18 +34,28 @@ export async function middleware(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
 
-  // 1. إذا كان غير مسجل وحاول دخول لوحة القيادة، توجيهه للرئيسية (تسجيل الدخول)
+  // 1. إذا كان غير مسجل وحاول دخول لوحة القيادة، توجيهه لصفحة تسجيل الدخول
   if (pathname.startsWith('/dashboard') && !user) {
     const url = request.nextUrl.clone();
-    url.pathname = '/'; // تأكدنا أنها '/' وليست '/login' لتجنب الأخطاء
-    return NextResponse.redirect(url);
+    url.pathname = '/login'; // تم التصحيح ليوجهك لصفحة الدخول وليس الرئيسية
+    
+    const redirectResponse = NextResponse.redirect(url);
+    supabaseResponse.cookies.getAll().forEach((cookie) => {
+      redirectResponse.cookies.set(cookie.name, cookie.value, cookie);
+    });
+    return redirectResponse;
   }
 
-  // 2. إذا كان مسجلاً وحاول فتح صفحة الدخول، توجيهه للوحة القيادة
-  if (pathname === '/' && user) {
+  // 2. إذا كان مسجلاً وحاول فتح صفحة الدخول أو الرئيسية، وجهه للوحة
+  if ((pathname === '/login' || pathname === '/') && user) {
     const url = request.nextUrl.clone();
     url.pathname = '/dashboard';
-    return NextResponse.redirect(url);
+    
+    const redirectResponse = NextResponse.redirect(url);
+    supabaseResponse.cookies.getAll().forEach((cookie) => {
+      redirectResponse.cookies.set(cookie.name, cookie.value, cookie);
+    });
+    return redirectResponse;
   }
 
   return supabaseResponse;
