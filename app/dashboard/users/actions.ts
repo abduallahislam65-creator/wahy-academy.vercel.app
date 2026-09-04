@@ -3,6 +3,11 @@
 
 import { createClient } from '@supabase/supabase-js';
 
+// تنظيف وتأمين المدخلات (Sanitization) لمنع حقن الأكواد الخبيثة
+const sanitizeInput = (input: string) => {
+  return input.replace(/[<>]/g, '').trim();
+};
+
 // دالة إنشاء مستخدم جديد
 export async function createSystemUser(email: string, password: string, fullName: string, role: string) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -10,6 +15,14 @@ export async function createSystemUser(email: string, password: string, fullName
 
   if (!supabaseUrl || !supabaseServiceKey) {
     return { success: false, error: 'المفتاح السري SUPABASE_SERVICE_ROLE_KEY مفقود في متغيرات البيئة' };
+  }
+
+  // تطبيق الفلترة الأمنية على المدخلات
+  const safeFullName = sanitizeInput(fullName);
+  const safeEmail = sanitizeInput(email);
+
+  if (password.length < 6) {
+    return { success: false, error: 'كلمة المرور يجب أن تكون 6 أحرف على الأقل' };
   }
 
   const validRoles = ['master', 'admin', 'supervisor', 'teacher'];
@@ -21,22 +34,22 @@ export async function createSystemUser(email: string, password: string, fullName
     auth: { autoRefreshToken: false, persistSession: false }
   });
 
-  // 1. إنشاء حساب الدخول في Supabase Auth
+  // 1. إنشاء حساب الدخول في Supabase Auth باستخدام البيانات المعقمة
   const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
-    email,
-    password,
+    email: safeEmail,
+    password: password,
     email_confirm: true,
   });
 
   if (authError) return { success: false, error: authError.message };
 
-  // 2. تسجيل المستخدم في جدول profiles
+  // 2. تسجيل المستخدم في جدول profiles بالاسم المعقم
   if (authData.user) {
     const { error: profileError } = await supabaseAdmin
       .from('profiles')
       .upsert([{ 
         id: authData.user.id, 
-        full_name: fullName, 
+        full_name: safeFullName, 
         role: role,
         is_active: true,
         created_at: new Date().toISOString()
