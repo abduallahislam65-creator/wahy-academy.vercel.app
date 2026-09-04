@@ -2,7 +2,6 @@
 "use client";
 
 import { useEffect, useState } from 'react';
-// استخدام العميل المتوافق مع الكوكيز (SSR)
 import { createBrowserClient } from '@supabase/ssr';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
@@ -18,7 +17,6 @@ const BellIcon = () => (
 );
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  // تهيئة عميل Supabase داخل المكون ليتعرف على الكوكيز بشكل صحيح
   const supabase = createBrowserClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
@@ -29,7 +27,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [currentUser, setCurrentUser] = useState<string>('جاري التحميل...');
   const [isMaster, setIsMaster] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-
   const [todayTrials, setTodayTrials] = useState<any[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
@@ -130,31 +127,35 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   };
 
   const checkUser = async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) {
-      router.push('/');
+    // 1. استخدام getUser لضمان الدقة ومنع حلقة الطرد الوهمية
+    const { data: { user }, error } = await supabase.auth.getUser();
+    
+    if (error || !user) {
+      // 2. إذا لم يجد يوزر، ننظف الجلسة تماماً بدلاً من الطرد الأعمى
+      await supabase.auth.signOut();
+      window.location.replace('/'); 
       return;
     }
-    const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', session.user.id).single();
+    
+    const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', user.id).single();
     if (profile) {
       const masterOrAdmin = profile.role === 'master' || profile.role === 'admin';
       setIsMaster(masterOrAdmin);
       setCurrentUser(profile.full_name || 'موظف');
 
-      // الجدار الأمني: حظر المشرفين من دخول الصفحات الحساسة عبر الرابط المباشر
+      // 3. الجدار الأمني: حظر المشرفين من دخول الصفحات الحساسة
       const restrictedPaths = ['/dashboard/users', '/dashboard/finances'];
       if (!masterOrAdmin && restrictedPaths.some(p => pathname.startsWith(p))) {
-        router.push('/dashboard'); // طرد المشرف فوراً إلى الرئيسية
+        window.location.replace('/dashboard');
       }
     }
   };
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    router.push('/');
+    window.location.href = '/';
   };
 
-  // تقسيم الروابط لضمان عدم ظهور الروابط الحساسة للمشرف العادي
   const baseNavLinks = [
     { name: 'الرئيسية', href: '/dashboard', icon: '🏠' },
     { name: 'إدارة الطلاب', href: '/dashboard/students', icon: '🎓' },
@@ -164,13 +165,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { name: 'التحليلات والأداء', href: '/dashboard/analytics', icon: '📊' },
   ];
 
-  // الروابط الخاصة بالمديرين فقط
   const masterNavLinks = [
     { name: 'الماليات والرواتب', href: '/dashboard/finances', icon: '💰' },
     { name: 'إدارة الصلاحيات', href: '/dashboard/users', icon: '👑' },
   ];
 
-  // دمج القائمة بناءً على صلاحية المستخدم
   const currentNavLinks = isMaster ? [...baseNavLinks, ...masterNavLinks] : baseNavLinks;
 
   return (
@@ -185,7 +184,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       `}} />
 
       <div className="min-h-screen bg-[#12151c] font-cairo text-white flex overflow-hidden" dir="rtl">
-
         <aside className="w-64 bg-[#161a22] border-l border-[#232936] hidden md:flex flex-col justify-between shrink-0 h-screen z-20">
           <div>
             <div className="p-6 border-b border-[#232936] flex items-center gap-3">
@@ -195,9 +193,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <nav className="p-4 space-y-2">
               {currentNavLinks.map((link) => {
                 const isActive = pathname === link.href;
-                // تمييز زر إدارة الصلاحيات باللون الأحمر المخصص كما تفضل
                 const isUsersLink = link.href === '/dashboard/users';
-                
                 return (
                   <Link 
                     key={link.href} 
@@ -224,12 +220,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               </button>
               <h1 className="text-base font-bold text-gray-200 hidden sm:block">النظام الإداري المركزي</h1>
             </div>
-
             <div className="flex items-center gap-3 sm:gap-4">
               <span className="text-xs text-[#C5A059] bg-[#C5A059]/10 px-3 py-1.5 rounded-full border border-[#C5A059]/20 font-semibold max-w-[120px] truncate hidden sm:block">
                 {currentUser}
               </span>
-
               <div className="relative">
                 <button 
                   onClick={() => setIsNotificationsOpen(!isNotificationsOpen)} 
@@ -242,7 +236,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     </span>
                   )}
                 </button>
-
                 {isNotificationsOpen && (
                   <>
                     <div className="fixed inset-0 z-40" onClick={() => setIsNotificationsOpen(false)}></div>
@@ -261,22 +254,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                               </div>
                               <div className="text-xs text-gray-400 mr-4">
                                 المعلم: <span className="text-[#C5A059]">{trial.teachers?.full_name || 'غير محدد'}</span>
-                                <br/>
-                                الموعد: {formatToAMPM(trial.local_time)}
+                                <br/> الموعد: {formatToAMPM(trial.local_time)}
                               </div>
                             </Link>
                           ))
                         ) : (
-                          <div className="p-6 text-center text-sm text-gray-500 font-bold">
-                            لا توجد ترايلات معلقة اليوم 🎉
-                          </div>
+                          <div className="p-6 text-center text-sm text-gray-500 font-bold">لا توجد ترايلات معلقة اليوم 🎉</div>
                         )}
                       </div>
                     </div>
                   </>
                 )}
               </div>
-
               <button onClick={() => router.back()} className="bg-[#1b212b] hover:bg-[#232936] text-[#9BA5B5] hover:text-white px-3 py-1.5 rounded-lg border border-[#232936] transition-colors flex items-center gap-2 text-sm font-bold shadow-sm">
                 <span className="hidden sm:inline">رجوع</span> <span>🔙</span>
               </button>
@@ -297,7 +286,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 <CloseIcon />
               </button>
             </div>
-
             <nav className="flex-1 overflow-y-auto p-4 space-y-2">
               {currentNavLinks.map((link) => {
                 const isActive = pathname === link.href;
@@ -314,12 +302,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 );
               })}
             </nav>
-
             <div className="p-4 border-t border-[#232936] bg-[#0d1015]">
               <div className="text-xs text-[#C5A059] mb-3 text-center truncate font-bold">{currentUser}</div>
-              <button onClick={handleLogout} className="w-full bg-red-600/10 hover:bg-red-600/20 text-red-400 border border-red-600/30 font-bold px-4 py-3 rounded-xl transition-colors flex items-center justify-center gap-2 text-sm">
-                تسجيل خروج 🚪
-              </button>
+              <button onClick={handleLogout} className="w-full bg-red-600/10 hover:bg-red-600/20 text-red-400 border border-red-600/30 font-bold px-4 py-3 rounded-xl transition-colors flex items-center justify-center gap-2 text-sm">تسجيل خروج 🚪</button>
             </div>
           </div>
 
