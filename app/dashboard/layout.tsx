@@ -27,7 +27,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [currentUser, setCurrentUser] = useState<string>('جاري التحميل...');
   const [isMaster, setIsMaster] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  
+
   const [todayTrials, setTodayTrials] = useState<any[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
@@ -51,7 +51,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // دالة ذكية تجلب تاريخ اليوم بتوقيت القاهرة حصراً لتجنب أخطاء المناطق الزمنية
   const getCairoDateStr = () => {
     const parts = new Intl.DateTimeFormat('en-US', {
       timeZone: 'Africa/Cairo',
@@ -63,7 +62,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return `${yyyy}-${mm}-${dd}`;
   };
 
-  // دالة ذكية تحسب الدقائق الحالية بتوقيت القاهرة حصراً
   const getCairoTimeMins = () => {
     const timeStr = new Intl.DateTimeFormat('en-US', {
       timeZone: 'Africa/Cairo',
@@ -76,14 +74,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const fetchTodayAlerts = async () => {
     const todayStr = getCairoDateStr();
-
     const { data } = await supabase
       .from('trials')
       .select('id, student_name, local_time, teachers(full_name)')
       .eq('trial_date', todayStr)
       .eq('status', 'pending')
       .eq('is_deleted', false);
-      
+
     if (data) {
       setTodayTrials(data);
       checkAlarms(data);
@@ -94,18 +91,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const notified = JSON.parse(localStorage.getItem('notified_trials_ids') || '[]');
     const newNotified = [...notified];
     let hasNewNotification = false;
-
     const currentTotalMins = getCairoTimeMins();
 
     trials.forEach(trial => {
       if (!trial.local_time || notified.includes(trial.id)) return;
-
       const [tHour, tMin] = trial.local_time.split(':').map(Number);
       const trialTotalMins = tHour * 60 + tMin;
-
       const diffMins = trialTotalMins - currentTotalMins;
 
-      // التنبيه يطلق قبل 15 دقيقة بالضبط
       if (diffMins > 0 && diffMins <= 15) {
         if ('Notification' in window && Notification.permission === 'granted') {
           new Notification('اقتراب موعد حصة تجريبية 🔔', {
@@ -142,8 +135,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
     const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', session.user.id).single();
     if (profile) {
-      setIsMaster(profile.role === 'master' || profile.role === 'admin');
+      const masterOrAdmin = profile.role === 'master' || profile.role === 'admin';
+      setIsMaster(masterOrAdmin);
       setCurrentUser(profile.full_name || 'موظف');
+
+      // الجدار الأمني: حظر المشرفين من دخول الصفحات الحساسة عبر الرابط المباشر
+      const restrictedPaths = ['/dashboard/users', '/dashboard/finances'];
+      if (!masterOrAdmin && restrictedPaths.some(p => pathname.startsWith(p))) {
+        router.push('/dashboard'); // طرد المشرف فوراً إلى الرئيسية
+      }
     }
   };
 
@@ -152,15 +152,24 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     router.push('/');
   };
 
-  const navLinks = [
+  // تقسيم الروابط لضمان عدم ظهور الروابط الحساسة للمشرف العادي
+  const baseNavLinks = [
     { name: 'الرئيسية', href: '/dashboard', icon: '🏠' },
     { name: 'إدارة الطلاب', href: '/dashboard/students', icon: '🎓' },
     { name: 'إدارة المعلمين', href: '/dashboard/teachers', icon: '👨‍🏫' },
     { name: 'الحصص التجريبية', href: '/dashboard/trials', icon: '📝' },
     { name: 'الجدول والمراسلة', href: '/dashboard/schedule', icon: '🗓️' },
     { name: 'التحليلات والأداء', href: '/dashboard/analytics', icon: '📊' },
-    { name: 'الماليات والرواتب', href: '/dashboard/finances', icon: '💰' }, // 👈 السطر المُضاف
   ];
+
+  // الروابط الخاصة بالمديرين فقط
+  const masterNavLinks = [
+    { name: 'الماليات والرواتب', href: '/dashboard/finances', icon: '💰' },
+    { name: 'إدارة الصلاحيات', href: '/dashboard/users', icon: '👑' },
+  ];
+
+  // دمج القائمة بناءً على صلاحية المستخدم
+  const currentNavLinks = isMaster ? [...baseNavLinks, ...masterNavLinks] : baseNavLinks;
 
   return (
     <>
@@ -174,7 +183,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       `}} />
 
       <div className="min-h-screen bg-[#12151c] font-cairo text-white flex overflow-hidden" dir="rtl">
-        
+
         <aside className="w-64 bg-[#161a22] border-l border-[#232936] hidden md:flex flex-col justify-between shrink-0 h-screen z-20">
           <div>
             <div className="p-6 border-b border-[#232936] flex items-center gap-3">
@@ -182,19 +191,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <h2 className="text-xl font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">أكاديمية وحي</h2>
             </div>
             <nav className="p-4 space-y-2">
-              {navLinks.map((link) => {
+              {currentNavLinks.map((link) => {
                 const isActive = pathname === link.href;
+                // تمييز زر إدارة الصلاحيات باللون الأحمر المخصص كما تفضل
+                const isUsersLink = link.href === '/dashboard/users';
+                
                 return (
-                  <Link key={link.href} href={link.href} className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all ${isActive ? 'bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/30 shadow-sm' : 'text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white'}`}>
+                  <Link 
+                    key={link.href} 
+                    href={link.href} 
+                    className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all ${isUsersLink ? 'mt-4 ' : ''} ${isActive ? (isUsersLink ? 'bg-red-900/40 text-red-400 border border-red-900' : 'bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/30 shadow-sm') : (isUsersLink ? 'bg-red-900/20 text-red-400 hover:bg-red-900/30' : 'text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white')}`}
+                  >
                     <span>{link.icon}</span> {link.name}
                   </Link>
                 );
               })}
-              {isMaster && (
-                <Link href="/dashboard/users" className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all mt-4 ${pathname === '/dashboard/users' ? 'bg-red-900/40 text-red-400 border border-red-900' : 'bg-red-900/20 text-red-400 hover:bg-red-900/30'}`}>
-                  <span>👑</span> إدارة الصلاحيات
-                </Link>
-              )}
             </nav>
           </div>
           <div className="p-4 border-t border-[#232936]">
@@ -204,7 +215,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </aside>
 
         <div className="flex-1 flex flex-col h-screen overflow-hidden relative">
-          
           <header className="bg-[#161a22] border-b border-[#232936] px-4 md:px-6 py-4 flex justify-between items-center shrink-0 z-30 shadow-sm relative">
             <div className="flex items-center gap-3">
               <button onClick={() => setIsMobileMenuOpen(true)} className="md:hidden flex items-center gap-2 text-sm font-bold bg-[#1b212b] text-gray-300 hover:text-white px-3 py-1.5 rounded-lg border border-[#232936] transition-colors shadow-sm">
@@ -217,7 +227,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <span className="text-xs text-[#C5A059] bg-[#C5A059]/10 px-3 py-1.5 rounded-full border border-[#C5A059]/20 font-semibold max-w-[120px] truncate hidden sm:block">
                 {currentUser}
               </span>
-              
+
               <div className="relative">
                 <button 
                   onClick={() => setIsNotificationsOpen(!isNotificationsOpen)} 
@@ -287,20 +297,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
 
             <nav className="flex-1 overflow-y-auto p-4 space-y-2">
-              {navLinks.map((link) => {
+              {currentNavLinks.map((link) => {
                 const isActive = pathname === link.href;
+                const isUsersLink = link.href === '/dashboard/users';
                 return (
-                  <Link key={link.href} href={link.href} onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all ${isActive ? 'bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/30' : 'text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white'}`}>
+                  <Link 
+                    key={link.href} 
+                    href={link.href} 
+                    onClick={() => setIsMobileMenuOpen(false)} 
+                    className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all ${isUsersLink ? 'mt-4 ' : ''} ${isActive ? (isUsersLink ? 'bg-red-900/40 text-red-400 border border-red-900' : 'bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/30') : (isUsersLink ? 'bg-red-900/10 text-red-400 hover:bg-red-900/30 border border-transparent' : 'text-[#9BA5B5] hover:bg-[#1b212b] hover:text-white')}`}
+                  >
                     <span>{link.icon}</span> {link.name}
                   </Link>
                 );
               })}
-              
-              {isMaster && (
-                <Link href="/dashboard/users" onClick={() => setIsMobileMenuOpen(false)} className={`flex items-center gap-3 px-4 py-3 rounded-lg font-bold transition-all mt-4 ${pathname === '/dashboard/users' ? 'bg-red-900/40 text-red-400 border border-red-900' : 'bg-red-900/10 text-red-400 hover:bg-red-900/30 border border-transparent'}`}>
-                  <span>👑</span> إدارة الصلاحيات
-                </Link>
-              )}
             </nav>
 
             <div className="p-4 border-t border-[#232936] bg-[#0d1015]">
@@ -316,7 +326,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {children}
             </div>
           </main>
-
         </div>
       </div>
     </>
