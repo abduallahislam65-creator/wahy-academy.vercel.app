@@ -1,12 +1,10 @@
 // المسار: middleware.ts
-import { createServerClient, type CookieOptions } from '@supabase/ssr';
+import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 
 export async function middleware(request: NextRequest) {
-  let response = NextResponse.next({
-    request: {
-      headers: request.headers,
-    },
+  let supabaseResponse = NextResponse.next({
+    request,
   });
 
   const supabase = createServerClient(
@@ -14,40 +12,50 @@ export async function middleware(request: NextRequest) {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {
-        get(name: string) {
-          return request.cookies.get(name)?.value;
+        getAll() {
+          return request.cookies.getAll();
         },
-        set(name: string, value: string, options: CookieOptions) {
-          request.cookies.set({ name, value, ...options });
-          response = NextResponse.next({
-            request: { headers: request.headers },
+        setAll(cookiesToSet) {
+          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+          supabaseResponse = NextResponse.next({
+            request,
           });
-          response.cookies.set({ name, value, ...options });
-        },
-        remove(name: string, options: CookieOptions) {
-          request.cookies.set({ name, value: '', ...options });
-          response = NextResponse.next({
-            request: { headers: request.headers },
-          });
-          response.cookies.set({ name, value: '', ...options });
+          cookiesToSet.forEach(({ name, value, options }) =>
+            supabaseResponse.cookies.set(name, value, options)
+          );
         },
       },
     }
   );
 
-  const { data: { session } } = await supabase.auth.getSession();
+  // استخدام getUser ضروري للتحقق الحقيقي وتجديد الجلسة في الكوكيز
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
 
-  // 1. إذا حاول شخص الدخول للوحة القيادة وهو غير مسجل، اطرده لصفحة تسجيل الدخول
-  if (request.nextUrl.pathname.startsWith('/dashboard') && !session) {
-    return NextResponse.redirect(new URL('/', request.url));
+  const pathname = request.nextUrl.pathname;
+
+  // 1. إذا كان غير مسجل وحاول دخول لوحة القيادة، توجيهه لصفحة الدخول
+  if (pathname.startsWith('/dashboard') && !user) {
+    const url = request.nextUrl.clone();
+    url.pathname = '/login'; // أو '/' حسب مسار صفحة الدخول لديك
+    return NextResponse.redirect(url);
   }
 
-  // 2. إذا كان المستخدم مسجلاً وحاول فتح صفحة تسجيل الدخول، وجهه مباشرة للوحة القيادة
-  if (request.nextUrl.pathname === '/' && session) {
-    return NextResponse.redirect(new URL('/dashboard', request.url));
+  // 2. إذا كان مسجلاً وحاول فتح صفحة الدخول، توجيهه للوحة القيادة مع تمرير الكوكيز
+  if ((pathname === '/' || pathname === '/login') && user) {
+    const url = request.nextUrl.clone();
+    url.pathname = '/dashboard';
+    const redirectResponse = NextResponse.redirect(url);
+    
+    // نسخ الكوكيز لضمان عدم ضياع الجلسة أثناء التوجيه
+    supabaseResponse.cookies.getAll().forEach((cookie) => {
+      redirectResponse.cookies.set(cookie.name, cookie.value, cookie);
+    });
+    return redirectResponse;
   }
 
-  return response;
+  return supabaseResponse;
 }
 
 export const config = {
