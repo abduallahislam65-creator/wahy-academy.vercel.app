@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
-import { useRouter } from 'next/navigation';
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -10,9 +9,6 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   
-  // تعريف الراوتر الخاص بـ Next.js
-  const router = useRouter();
-
   const supabase = createBrowserClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
@@ -27,12 +23,10 @@ export default function Login() {
 
     if (error) {
       setErrorMsg('البيانات غير صحيحة، يرجى التأكد من البريد أو كلمة المرور.');
-      setLoading(false);
+      setLoading(false); // إيقاف التحميل عند الخطأ
     } else {
-      // 1. تحديث الخادم لإجباره على قراءة الكوكيز الجديدة الخاصة بالجلسة
-      router.refresh();
-      // 2. التوجيه الآمن للوحة التحكم
-      router.push('/dashboard');
+      // الحل الأكيد: التوجيه الإجباري عبر المتصفح لتخطي كاش Next.js تماماً
+      window.location.href = '/dashboard';
     }
   };
 
