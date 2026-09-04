@@ -9,7 +9,6 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  // تثبيت عميل Supabase داخل useState لمنع إعادة بنائه مع كل Render وضياع التوكن
   const [supabase] = useState(() =>
     createBrowserClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -22,13 +21,16 @@ export default function Login() {
     setLoading(true);
     setErrorMsg('');
 
+    // خطوة هامة جداً: مسح أي جلسة وهمية أو كوكيز تالفة قبل محاولة الدخول
+    await supabase.auth.signOut();
+
     const { error } = await supabase.auth.signInWithPassword({ email, password });
 
     if (error) {
       setErrorMsg('البيانات غير صحيحة، يرجى التأكد من البريد أو كلمة المرور.');
       setLoading(false);
     } else {
-      // توجيه إجباري مباشر مع استبدال المسار في سجل المتصفح لمنع الرجوع للخلف
+      // توجيه إجباري وسريع
       window.location.replace('/dashboard');
     }
   };
