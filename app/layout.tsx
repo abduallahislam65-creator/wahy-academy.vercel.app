@@ -16,10 +16,11 @@ export const metadata: Metadata = {
   title: "أكاديمية وحي | Wahy Academy",
   description: "النظام الإداري الشامل لأكاديمية وحي",
   icons: {
-    icon: '/Logo.png',         // أيقونة شريط المتصفح العادية (الشفافة)
+    icon: '/Logo1.jpeg',       // تم التغيير من Logo.png إلى Logo1.jpeg
     apple: '/Logo1.jpeg',      // أيقونة هواتف الآيفون والآيباد
-    shortcut: '/Logo1.jpeg',   // أيقونة التثبيت على الأندرويد والويندوز
+    shortcut: '/Logo1.jpeg',   // أيقونة التثبيت
   },
+  manifest: '/manifest.json',  // السطر المُضاف لربط ملف التثبيت
 };
 
 export default function RootLayout({
