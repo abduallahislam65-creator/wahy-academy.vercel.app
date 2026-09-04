@@ -2,14 +2,10 @@
 "use client";
 
 import { useEffect, useState } from 'react';
-import { createClient } from '@supabase/supabase-js';
+// استخدام العميل المتوافق مع الكوكيز (SSR)
+import { createBrowserClient } from '@supabase/ssr';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-);
 
 const MenuIcon = () => (
   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
@@ -22,6 +18,12 @@ const BellIcon = () => (
 );
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  // تهيئة عميل Supabase داخل المكون ليتعرف على الكوكيز بشكل صحيح
+  const supabase = createBrowserClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+  );
+
   const router = useRouter();
   const pathname = usePathname();
   const [currentUser, setCurrentUser] = useState<string>('جاري التحميل...');
