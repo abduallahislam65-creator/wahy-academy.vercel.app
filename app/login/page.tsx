@@ -8,10 +8,13 @@ export default function Login() {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  
-  const supabase = createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+
+  // تثبيت عميل Supabase داخل useState لمنع إعادة بنائه مع كل Render وضياع التوكن
+  const [supabase] = useState(() =>
+    createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    )
   );
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -23,10 +26,10 @@ export default function Login() {
 
     if (error) {
       setErrorMsg('البيانات غير صحيحة، يرجى التأكد من البريد أو كلمة المرور.');
-      setLoading(false); // إيقاف التحميل عند الخطأ
+      setLoading(false);
     } else {
-      // الحل الأكيد: التوجيه الإجباري عبر المتصفح لتخطي كاش Next.js تماماً
-      window.location.href = '/dashboard';
+      // توجيه إجباري مباشر مع استبدال المسار في سجل المتصفح لمنع الرجوع للخلف
+      window.location.replace('/dashboard');
     }
   };
 
