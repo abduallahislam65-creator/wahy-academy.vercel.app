@@ -87,13 +87,12 @@ export default function Trials() {
   const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
   const editDropdownRef = useRef<HTMLDivElement>(null);
 
-  const notifiedTrialsRef = useRef<Set<string>>(new Set());
-
   const showToast = (msg: string, type: 'success' | 'error') => {
     setToast({ msg, type });
     setTimeout(() => setToast({ msg: '', type: null }), 3000);
   };
 
+  // إذن الإشعارات للمتصفح
   useEffect(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
       if (Notification.permission === 'default') {
@@ -102,42 +101,27 @@ export default function Trials() {
     }
   }, []);
 
+  // ⚡ إلغاء الـ setInterval المزعج واستبداله بـ Supabase Realtime Channels
   useEffect(() => {
-    const checkUpcomingTrials = () => {
-      if (typeof window === 'undefined' || !('Notification' in window)) return;
-      if (Notification.permission !== 'granted') return;
-
-      const now = new Date();
-      const cairoDateStr = now.toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
-      const cairoTimeStr = now.toLocaleTimeString('en-GB', { timeZone: 'Africa/Cairo', hour12: false });
-      const [cHours, cMinutes] = cairoTimeStr.split(':').map(Number);
-      const currentCairoTotalMinutes = cHours * 60 + cMinutes;
-
-      trials.forEach(trial => {
-        if (trial.status !== 'pending' || trial.is_deleted) return;
-        if (trial.trial_date !== cairoDateStr) return;
-        if (!trial.local_time) return;
-
-        const [tHours, tMinutes] = trial.local_time.split(':').map(Number);
-        const trialTotalMinutes = tHours * 60 + tMinutes;
-        const diff = trialTotalMinutes - currentCairoTotalMinutes;
-
-        if (diff >= 0 && diff <= 15 && !notifiedTrialsRef.current.has(trial.id)) {
-          notifiedTrialsRef.current.add(trial.id);
-
-          new Notification('🚨 تنبيه حصة تجريبية قريبة!', {
-            body: `حصة الطالب: ${trial.student_name} مع المعلم ${trial.teachers?.full_name || ''} تبدأ خلال ${diff} دقيقة (الموعد: ${trial.local_time}).`,
-            icon: '/Logo.png'
-          });
-
-          showToast(`⏰ تذكير: حصة ${trial.student_name} تبدأ بعد ${diff} دقيقة!`, 'success');
+    const channel = supabase
+      .channel('trials-realtime-page')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trials' },
+        (payload) => {
+          fetchTrials(); // تحديث القائمة فوراً عند أي تغيير
+          if (payload.eventType === 'INSERT') {
+            showToast('🔔 تم استلام ترايل جديد في النظام!', 'success');
+          }
         }
-      });
-    };
+      )
+      .subscribe();
 
-    const intervalId = setInterval(checkUpcomingTrials, 30000);
-    return () => clearInterval(intervalId);
-  }, [trials]);
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supabase]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -338,7 +322,7 @@ export default function Trials() {
       setSelectedTrials([]);
       fetchTrials();
     } else {
-      showToast('حدث خطأ أثناء الإجراء الجماعي.', 'error');
+      showToast(`حدث خطأ أثناء الإجراء الجماعي.`, 'error');
     }
     setBulkLoading(false);
   };
@@ -947,7 +931,7 @@ export default function Trials() {
                 <input type="text" value={studentTime} onChange={(e) => setStudentTime(e.target.value)} placeholder="مثال: 7:00 PM EST" className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
               </div>
               <div className="col-span-1">
-                <label className="block text-blue-400 text-xs sm:text-sm font-bold mb-2">توقيتنا (24 ساعة دقيق للمنبه)</label>
+                <label className="block text-blue-400 text-xs sm:text-sm font-bold mb-2">توقيتنا (24 ساعة)</label>
                 <input type="time" value={localTime} onChange={(e) => setLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" required />
               </div>
               
