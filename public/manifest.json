@@ -1,17 +1,17 @@
 {
   "name": "أكاديمية وحي",
-  "short_name": "وحي",
+  "short_name": "أكاديمية وحي",
   "description": "النظام الإداري الشامل لأكاديمية وحي",
   "start_url": "/dashboard",
   "display": "standalone",
   "background_color": "#12151c",
-  "theme_color": "#C5A059",
+  "theme_color": "#12151c",
   "icons": [
     {
       "src": "/Logo1.jpeg",
       "sizes": "192x192",
       "type": "image/jpeg",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "/Logo1.jpeg",
