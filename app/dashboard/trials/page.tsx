@@ -2,15 +2,9 @@
 "use client";
 
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { createBrowserClient } from '@supabase/ssr';
 import { z } from 'zod'; 
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-);
-
-// 🛡️ درع الحماية للترايلات
 const trialSchema = z.object({
   studentInfo: z.string()
     .min(3, { message: 'اسم الطالب يجب أن يكون 3 حروف على الأقل' })
@@ -24,6 +18,13 @@ const trialSchema = z.object({
 });
 
 export default function Trials() {
+  const [supabase] = useState(() =>
+    createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    )
+  );
+
   const [trials, setTrials] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
@@ -451,7 +452,7 @@ export default function Trials() {
 
     const { error } = await supabase.from('trials').insert([{ 
       id: uniqueId, 
-      supervisor_id: currentUserId,
+      supervisor_id: currentUserId || null,
       student_name: validatedData.studentInfo,
       subjects: validatedData.subjects || '',
       teacher_id: validatedData.teacherId, 
@@ -474,7 +475,6 @@ export default function Trials() {
 
       const zoomLink = selectedTeacher?.zoom_link || '[يرجى إضافة رابط زووم للمعلم]';
       const titleEn = selectedTeacher?.gender === 'female' ? 'Ms.' : 'Mr.';
-
       const formattedLocalTime = formatToAMPM(validatedData.localTime || '');
 
       const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${validatedData.studentInfo}\nالمادة: ${validatedData.subjects}\nيوم الحصة: ${trialDay}\nالموعد بتوقيت الطالب: ${validatedData.studentTime}\nالموعد بتوقيتنا: ${formattedLocalTime}\nبالتوفيق!`;
@@ -587,7 +587,7 @@ export default function Trials() {
     if (!sessionsCount || !hourlyRate) return showToast('يرجى إكمال التفاصيل المالية', 'error');
     
     const { data: insertedStudents, error: studentError } = await supabase.from('students').insert([{
-      supervisor_id: currentUserId, 
+      supervisor_id: currentUserId || null, 
       student_name: subscribingTrial.student_name || 'بدون اسم',
       family_name: subscribingTrial.student_name || 'بدون اسم',
       age: '',
@@ -622,7 +622,6 @@ export default function Trials() {
     const titleAr = subscribingTrial.teachers?.gender === 'female' ? 'أستاذة' : 'أستاذ';
     const msg = `🍀 اسم الأسرة:  ${subscribingTrial.student_name}\n🍀 المعلم: ${titleAr} ${subscribingTrial.teachers?.full_name}\n🍀 عدد الحصص: ${sessionsCount} (شهري)\n🍀 مدة كل حصة: ${sessionDuration} دقيقة\n🍀 سعر الساعه: ${hourlyRate}\n🍀 تاريخ الاشتراك: ${new Date(subscriptionDate).toLocaleDateString('en-GB')}`;
     
-    // حفظ بيانات الفاتورة متضمنة معرف الطالب الجديد لأرشفتها
     setInvoiceData({
       student_id: newStudent.id,
       student_name: subscribingTrial.student_name || 'بدون اسم',
@@ -679,7 +678,6 @@ export default function Trials() {
     showToast('تم تصدير ملف إكسل الترايلات بنجاح! 📊', 'success');
   };
 
-  // أرشفة الفاتورة في جدول student_invoices ثم الطباعة
   const generatePDF = async () => {
     if (!invoiceData) return;
     setIsSavingInvoice(true);
@@ -1301,7 +1299,7 @@ export default function Trials() {
                 value={accountingLink} 
                 onChange={(e) => setAccountingLink(e.target.value)} 
                 placeholder="ضع رابط جروب الحسابات الخاص بك هنا..." 
-                className="flex-1 bg-[#0d1015] border border-emerald-900/50 text-white px-3 py-2 rounded-lg text-sm outline-none focus:border-emerald-500"
+                className="flex-1 bg-[#0d1015] border border-emerald-900/50 text-white px-3 py-2 rounded-lg text-sm outline-none focus:border-emerald-500" 
                 dir="ltr"
               />
               <button onClick={handleSaveAccountingLink} className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-bold transition-colors">
