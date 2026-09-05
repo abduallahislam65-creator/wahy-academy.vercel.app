@@ -2,15 +2,17 @@
 "use client";
 
 import { useState, useEffect, useMemo } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { createBrowserClient } from '@supabase/ssr';
 import Link from 'next/link';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-);
-
 export default function Schedule() {
+  const [supabase] = useState(() =>
+    createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    )
+  );
+
   const [activeTab, setActiveTab] = useState<'ops' | 'teachers_roster'>('ops');
 
   // بيانات غرفة العمليات
@@ -39,6 +41,7 @@ export default function Schedule() {
 
   useEffect(() => {
     fetchDashboardData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchDashboardData = async () => {
@@ -84,7 +87,7 @@ export default function Schedule() {
       setConflicts(conflictNames);
     }
 
-    // 2. جلب جميع الطلاب النشطين وغير المحذوفين (تم تصحيح timesheet_link هنا)
+    // 2. جلب جميع الطلاب غير المحذوفين
     const { data: students } = await supabase
       .from('students')
       .select('*, teachers(full_name, gender, hourly_rate, currency, timesheet_link, zoom_link, whatsapp_group_link)')
@@ -93,7 +96,6 @@ export default function Schedule() {
     if (students) {
       setAllStudents(students);
 
-      // رادار التجديدات للطلاب النشطين فقط
       const activeOnly = students.filter(s => s.status === 'active');
       const dueStudents = activeOnly.filter(student => {
         const checkDate = student.subscription_date || student.created_at;
@@ -140,12 +142,12 @@ export default function Schedule() {
   };
 
   const handleRemindFamily = (trial: any) => {
-    const msg = `Friendly reminder 🌟\nYour trial session is scheduled for today at ${trial.studentTime || 'your scheduled time'}. Please be ready 5 minutes early!\n\nJoin Link: ${trial.teachers?.zoom_link || 'Zoom Link'}`;
+    const msg = `Friendly reminder 🌟\nYour trial session is scheduled for today at ${trial.studentTime || trial.student_time || 'your scheduled time'}. Please be ready 5 minutes early!\n\nJoin Link: ${trial.teachers?.zoom_link || 'Zoom Link'}`;
     sendToWhatsApp(msg, trial.family_group_link);
   };
 
   const handleRemindTeacher = (trial: any) => {
-    const msg = `السلام عليكم 🌟\nتذكير بموعد الحصة التجريبية اليوم للطالب/الأسرة: ${trial.student_name}\nالتوقيت لدينا: ${trial.localTime || 'حسب الجدول'}\nهل أنت مستعد يا بطل؟`;
+    const msg = `السلام عليكم 🌟\nتذكير بموعد الحصة التجريبية اليوم للطالب/الأسرة: ${trial.student_name}\nالتوقيت لدينا: ${trial.localTime || trial.local_time || 'حسب الجدول'}\nهل أنت مستعد يا بطل؟`;
     sendToWhatsApp(msg, trial.teachers?.whatsapp_group_link);
   };
 
@@ -247,7 +249,7 @@ export default function Schedule() {
         </div>
       )}
 
-      {/* شريط الترويسة وأزرار التبويبات */}
+      {/* شريط الترويسة */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-200">الجدول والمتابعة المركزية 🗓️</h1>
@@ -282,7 +284,7 @@ export default function Schedule() {
         <div className="text-center py-20 text-[#C5A059] font-bold text-xl animate-pulse">جاري فحص رادار الأكاديمية...</div>
       ) : (
         <>
-          {/* ================= 1. غرفة العمليات اليومية ================= */}
+          {/* 1. غرفة العمليات اليومية */}
           {activeTab === 'ops' && (
             <div className="space-y-6 animate-in fade-in">
               {conflicts.length > 0 && (
@@ -429,7 +431,7 @@ export default function Schedule() {
             </div>
           )}
 
-          {/* ================= 2. جدول المعلمين المركزي ================= */}
+          {/* 2. جدول المعلمين والطلاب المركزي */}
           {activeTab === 'teachers_roster' && (
             <div className="space-y-6 animate-in fade-in">
               <div className="bg-[#161a22] border border-[#232936] p-4 rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
@@ -449,7 +451,6 @@ export default function Schedule() {
 
                 {currentTeacher && (
                   <div className="flex flex-wrap gap-2 w-full sm:w-auto">
-                    {/* تم التعديل هنا لاستخدام timesheet_link */}
                     {currentTeacher.timesheet_link && (
                       <a
                         href={currentTeacher.timesheet_link}
