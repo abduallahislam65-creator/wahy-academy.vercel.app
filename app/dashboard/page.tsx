@@ -2,15 +2,17 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { createBrowserClient } from '@supabase/ssr';
 import Link from 'next/link';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-);
-
 export default function DashboardHome() {
+  const [supabase] = useState(() =>
+    createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    )
+  );
+
   const [currentUser, setCurrentUser] = useState<string>('جاري التحميل...');
   const [userRole, setUserRole] = useState<string>('supervisor');
   const [loading, setLoading] = useState(true);
@@ -29,18 +31,24 @@ export default function DashboardHome() {
 
   useEffect(() => {
     fetchDashboardData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchDashboardData = async () => {
     setLoading(true);
     
-    // 1. بيانات المستخدم والصلاحية
+    // 1. بيانات المستخدم والصلاحية عبر الكوكيز
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
-      const { data: profile } = await supabase.from('profiles').select('full_name, role').eq('id', user.id).single();
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('full_name, role')
+        .eq('id', user.id)
+        .single();
+
       if (profile) {
         setCurrentUser(profile.full_name || 'مدير الأكاديمية');
-        setUserRole(profile.role || 'supervisor');
+        setUserRole((profile.role || 'supervisor').toLowerCase().trim());
       }
     }
 
@@ -62,7 +70,7 @@ export default function DashboardHome() {
       });
     }
 
-    // 3. آخر الاشتراكات (تم تصحيح الحقل إلى student_name)
+    // 3. آخر الاشتراكات
     const { data: recent } = await supabase
       .from('students')
       .select('student_name, created_at, teachers(full_name)')
