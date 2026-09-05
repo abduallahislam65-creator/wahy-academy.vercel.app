@@ -2,15 +2,9 @@
 "use client";
 
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { createBrowserClient } from '@supabase/ssr';
 import { z } from 'zod';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-);
-
-// درع الحماية
 const studentSchema = z.object({
   fullName: z.string()
     .min(3, { message: 'اسم الطالب يجب أن يكون 3 حروف على الأقل' })
@@ -32,6 +26,13 @@ const studentSchema = z.object({
 });
 
 export default function Students() {
+  const [supabase] = useState(() =>
+    createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    )
+  );
+
   const [students, setStudents] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
@@ -261,7 +262,7 @@ export default function Students() {
     const validatedData = validation.data;
 
     const { error } = await supabase.from('students').insert([{
-      supervisor_id: currentUserId,
+      supervisor_id: currentUserId || null,
       student_name: validatedData.fullName,
       family_name: validatedData.fullName,
       age: validatedData.age || '', 
@@ -519,7 +520,6 @@ export default function Students() {
     showToast('تم تصدير ملف الإكسل بنجاح! 📊', 'success');
   };
 
-  // تم التعديل هنا: حفظ الفاتورة في جدول student_invoices قبل إخراج الـ PDF
   const generatePDF = async () => {
     if (!invoiceStudent) return;
     setIsSavingInvoice(true);
