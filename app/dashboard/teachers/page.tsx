@@ -1,16 +1,10 @@
 // المسار: app/dashboard/teachers/page.tsx
 "use client";
 
-import { useState, useEffect, useMemo, useRef } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { useState, useEffect, useMemo } from 'react';
+import { createBrowserClient } from '@supabase/ssr';
 import { z } from 'zod'; 
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-);
-
-// 🛡️ درع الحماية المحدث (يشمل الماليات وشيت الحصص)
 const teacherSchema = z.object({
   fullName: z.string()
     .min(3, { message: 'اسم المعلم يجب أن يكون 3 حروف على الأقل' })
@@ -21,7 +15,6 @@ const teacherSchema = z.object({
   zoomLink: z.union([z.literal(''), z.string().url({ message: 'يجب إدخال رابط Zoom صحيح' })]).optional(),
   whatsappLink: z.union([z.literal(''), z.string().url({ message: 'يجب إدخال رابط WhatsApp صحيح' })]).optional(),
   
-  // 👈 الإضافات المالية الجديدة
   hourlyRate: z.coerce.number().min(0, { message: 'سعر الساعة يجب أن يكون رقماً صحيحاً' }),
   currency: z.enum(['EGP', 'USD']),
   cashNumber: z.string().max(20, { message: 'رقم الكاش طويل جداً' }).optional(),
@@ -29,6 +22,13 @@ const teacherSchema = z.object({
 });
 
 export default function Teachers() {
+  const [supabase] = useState(() =>
+    createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    )
+  );
+
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [showTrash, setShowTrash] = useState(false);
@@ -42,7 +42,6 @@ export default function Teachers() {
   const [selectedTeachers, setSelectedTeachers] = useState<string[]>([]);
   const [bulkLoading, setBulkLoading] = useState(false);
 
-  // 👈 حالات الإدخال الجديدة
   const [fullName, setFullName] = useState('');
   const [gender, setGender] = useState('male');
   const [subjects, setSubjects] = useState(''); 
@@ -54,7 +53,6 @@ export default function Teachers() {
   const [timesheetLink, setTimesheetLink] = useState('');
   const [loading, setLoading] = useState(false);
   
-  // 👈 حالات التعديل الجديدة
   const [editingTeacher, setEditingTeacher] = useState<any | null>(null);
   const [editFullName, setEditFullName] = useState('');
   const [editGender, setEditGender] = useState('male');
@@ -196,7 +194,7 @@ export default function Teachers() {
     const subjectsArray = validatedData.subjects ? validatedData.subjects.split(',').map(s => s.trim()).filter(s => s !== '') : [];
 
     const { error } = await supabase.from('teachers').insert([{
-      supervisor_id: currentUserId,
+      supervisor_id: currentUserId || null,
       full_name: validatedData.fullName,
       gender: validatedData.gender,
       subjects: subjectsArray,
@@ -352,7 +350,6 @@ export default function Teachers() {
 
   return (
     <div className="space-y-6 pb-24">
-      
       {toast.msg && (
         <div className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-full shadow-2xl font-bold text-sm flex items-center gap-2 ${toast.type === 'success' ? 'bg-emerald-500 text-white border border-emerald-400' : 'bg-red-500 text-white border border-red-400'}`}>
           <span>{toast.type === 'success' ? '✅' : '⚠️'}</span> {toast.msg}
@@ -418,8 +415,6 @@ export default function Teachers() {
             <span>👨‍🏫</span> إضافة معلم جديد
           </h2>
           <form onSubmit={handleAddTeacher} className="space-y-4">
-            
-            {/* البيانات الأساسية */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="md:col-span-2">
                 <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم المعلم</label>
@@ -445,7 +440,6 @@ export default function Teachers() {
               </div>
             </div>
 
-            {/* الماليات والشيت */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 bg-[#0d1015]/50 p-4 rounded-lg border border-[#232936]">
               <div>
                 <label className="block text-[#C5A059] text-xs sm:text-sm font-bold mb-2">سعر الساعة الأساسي</label>
@@ -464,7 +458,6 @@ export default function Teachers() {
               </div>
             </div>
 
-            {/* الروابط */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-blue-400 text-xs sm:text-sm font-bold mb-2">الرابط الدائم (Zoom)</label>
@@ -548,7 +541,6 @@ export default function Teachers() {
                     </div>
                   </td>
                   
-                  {/* 👈 العمود المالي الجديد */}
                   <td className="p-4 text-center whitespace-nowrap">
                     <div className="flex flex-col items-center gap-1">
                       <span className="text-[#C5A059] font-bold text-sm bg-[#C5A059]/10 px-2 py-0.5 rounded">
@@ -618,7 +610,7 @@ export default function Teachers() {
         )}
       </div>
 
-      {/* نافذة التعديل المنبثقة */}
+      {/* نافذة التعديل */}
       {editingTeacher && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-2xl shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto">
@@ -626,7 +618,6 @@ export default function Teachers() {
               ✏️ تعديل بيانات المعلم والماليات
             </h2>
             <form onSubmit={handleUpdateTeacher} className="space-y-4">
-              
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="md:col-span-2">
                   <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم المعلم</label>
@@ -693,7 +684,6 @@ export default function Teachers() {
           </div>
         </div>
       )}
-
     </div>
   );
 }
