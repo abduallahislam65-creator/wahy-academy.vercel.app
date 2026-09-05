@@ -2,17 +2,19 @@
 "use client";
 
 import { useState, useEffect, useMemo } from 'react';
-import { createClient } from '@supabase/supabase-js';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-);
+import { createBrowserClient } from '@supabase/ssr';
 
 export default function Analytics() {
+  const [supabase] = useState(() =>
+    createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    )
+  );
+
   const [isMaster, setIsMaster] = useState(false);
   const [loading, setLoading] = useState(true);
-  
+
   // داتا الأكاديمية
   const [trials, setTrials] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
@@ -20,7 +22,7 @@ export default function Analytics() {
   const [students, setStudents] = useState<any[]>([]);
 
   // الفلاتر
-  const [timeFilter, setTimeFilter] = useState('all'); // 'month', '3months', '6months', 'all'
+  const [timeFilter, setTimeFilter] = useState('all');
   const [selectedTeacher, setSelectedTeacher] = useState('all');
 
   useEffect(() => {
@@ -30,24 +32,32 @@ export default function Analytics() {
 
   const fetchData = async () => {
     setLoading(true);
-    
-    // التحقق من صلاحيات المدير
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session) {
-      const { data: profile } = await supabase.from('profiles').select('role').eq('id', session.user.id).single();
-      if (profile && (profile.role === 'master' || profile.role === 'admin')) {
-        setIsMaster(true);
+
+    // 1. قراءة الجلسة بشكل صحيح وموثوق من الكوكيز عبر getUser
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('id', user.id)
+        .single();
+
+      if (profile) {
+        const userRole = (profile.role || '').toLowerCase().trim();
+        if (userRole === 'master' || userRole === 'admin') {
+          setIsMaster(true);
+        }
       }
     }
 
-    // حساب تاريخ البداية بناءً على الفلتر
+    // 2. حساب تاريخ البداية بناءً على الفلتر
     let startDate = new Date();
     if (timeFilter === 'month') startDate.setMonth(startDate.getMonth() - 1);
     else if (timeFilter === '3months') startDate.setMonth(startDate.getMonth() - 3);
     else if (timeFilter === '6months') startDate.setMonth(startDate.getMonth() - 6);
-    else startDate = new Date('2000-01-01'); // كل الوقت
+    else startDate = new Date('2000-01-01');
 
-    // جلب البيانات
+    // 3. جلب البيانات
     const [trialsRes, teachersRes, studentsRes, profilesRes] = await Promise.all([
       supabase.from('trials').select('*').gte('created_at', startDate.toISOString()).eq('is_deleted', false),
       supabase.from('teachers').select('*').eq('is_deleted', false),
@@ -58,12 +68,17 @@ export default function Analytics() {
     if (trialsRes.data) setTrials(trialsRes.data);
     if (teachersRes.data) setTeachers(teachersRes.data);
     if (studentsRes.data) setStudents(studentsRes.data);
-    if (profilesRes.data) setSupervisors(profilesRes.data);
+    if (profilesRes.data) {
+      // إظهار المشرفين والمديرين فقط في جدول تقييم المشرفين
+      const supsOnly = profilesRes.data.filter(
+        p => (p.role || '').toLowerCase() === 'supervisor' || (p.role || '').toLowerCase() === 'master'
+      );
+      setSupervisors(supsOnly);
+    }
 
     setLoading(false);
   };
 
-  // 👈 الإحصائيات العامة المضافة حديثاً (البطاقات العلوية)
   const globalStats = useMemo(() => {
     const activeSt = students.filter(s => s.status === 'active').length;
     const activeTe = teachers.filter(t => t.is_active === true).length;
@@ -77,7 +92,6 @@ export default function Analytics() {
     return { activeSt, activeTe, totalT, successT, failedT, pendingT, convRate };
   }, [students, teachers, trials]);
 
-  // 1. حساب إحصائيات المعلمين (موجود مسبقاً)
   const teacherStats = useMemo(() => {
     let filteredTeachers = teachers;
     if (selectedTeacher !== 'all') {
@@ -90,15 +104,14 @@ export default function Analytics() {
       const successTrials = teacherTrials.filter(t => t.status === 'success').length;
       const failedTrials = teacherTrials.filter(t => t.status === 'failed').length;
       const pendingTrials = teacherTrials.filter(t => t.status === 'pending').length;
-      
+
       const conversionRate = totalTrials > 0 ? Math.round((successTrials / (successTrials + failedTrials || 1)) * 100) : 0;
       const activeStudents = students.filter(s => s.teacher_id === teacher.id && s.status === 'active').length;
 
       return { ...teacher, totalTrials, successTrials, failedTrials, pendingTrials, conversionRate, activeStudents };
-    }).sort((a, b) => b.conversionRate - a.conversionRate); // ترتيب بالأفضل تحويلاً
+    }).sort((a, b) => b.conversionRate - a.conversionRate);
   }, [teachers, trials, students, selectedTeacher]);
 
-  // 2. حساب إحصائيات المشرفين (للمدير فقط) (موجود مسبقاً)
   const supervisorStats = useMemo(() => {
     return supervisors.map(sup => {
       const supTrials = trials.filter(t => t.supervisor_id === sup.id);
@@ -106,7 +119,7 @@ export default function Analytics() {
       const successTrials = supTrials.filter(t => t.status === 'success').length;
       const failedTrials = supTrials.filter(t => t.status === 'failed').length;
       const conversionRate = totalTrials > 0 ? Math.round((successTrials / (successTrials + failedTrials || 1)) * 100) : 0;
-      
+
       const totalStudents = students.filter(s => s.supervisor_id === sup.id).length;
       const totalTeachers = teachers.filter(t => t.supervisor_id === sup.id).length;
 
@@ -121,8 +134,7 @@ export default function Analytics() {
           <h1 className="text-2xl font-bold text-gray-200">📊 لوحة الأداء والتحليلات (KPIs)</h1>
           <p className="text-sm text-gray-400 mt-1">متابعة دقيقة لمعدلات تحويل الترايلات وتقييم الأداء</p>
         </div>
-        
-        {/* فلاتر الوقت الشاملة للصفحة */}
+
         <div className="flex bg-[#1b212b] p-1 rounded-lg border border-[#232936]">
           {[
             { id: 'month', label: 'هذا الشهر' },
@@ -130,8 +142,8 @@ export default function Analytics() {
             { id: '6months', label: 'آخر 6 أشهر' },
             { id: 'all', label: 'كل الوقت' }
           ].map(f => (
-            <button 
-              key={f.id} 
+            <button
+              key={f.id}
               onClick={() => setTimeFilter(f.id)}
               className={`px-4 py-1.5 rounded-md text-xs font-bold transition-colors ${timeFilter === f.id ? 'bg-[#C5A059] text-[#12151c]' : 'text-gray-400 hover:text-white'}`}
             >
@@ -145,7 +157,6 @@ export default function Analytics() {
         <div className="flex justify-center p-12 text-[#C5A059] font-bold animate-pulse">جاري حساب الإحصائيات... ⚙️</div>
       ) : (
         <>
-          {/* 👈 الإضافات الجديدة: البطاقات العلوية للملخص */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-[#161a22] border border-[#232936] p-6 rounded-xl shadow-lg relative overflow-hidden">
               <div className="absolute top-0 right-0 w-1 h-full bg-[#C5A059]"></div>
@@ -154,7 +165,7 @@ export default function Analytics() {
                 <span>🎓</span> {globalStats.activeSt}
               </div>
             </div>
-            
+
             <div className="bg-[#161a22] border border-[#232936] p-6 rounded-xl shadow-lg relative overflow-hidden">
               <div className="absolute top-0 right-0 w-1 h-full bg-blue-500"></div>
               <div className="text-gray-400 text-sm font-bold mb-2">المعلمين النشطين</div>
@@ -180,7 +191,6 @@ export default function Analytics() {
             </div>
           </div>
 
-          {/* 👈 الإضافات الجديدة: الرسوم البيانية وملخص القيادة */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="bg-[#161a22] border border-[#232936] p-6 rounded-xl shadow-lg">
               <h2 className="text-lg font-bold text-gray-200 mb-6 flex items-center gap-2">
@@ -238,13 +248,12 @@ export default function Analytics() {
             </div>
           </div>
 
-          {/* 1. قسم أداء المعلمين (الكود الأصلي الخاص بك) */}
           <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg p-4 sm:p-6 mt-6">
             <div className="flex justify-between items-center mb-6">
               <h2 className="text-lg font-bold text-[#C5A059] flex items-center gap-2">👨‍🏫 تقييم أداء المعلمين</h2>
-              <select 
-                value={selectedTeacher} 
-                onChange={(e) => setSelectedTeacher(e.target.value)} 
+              <select
+                value={selectedTeacher}
+                onChange={(e) => setSelectedTeacher(e.target.value)}
                 className="bg-[#0d1015] border border-[#232936] text-white px-3 py-1.5 rounded-lg text-sm outline-none focus:border-[#C5A059]"
               >
                 <option value="all">كل المعلمين</option>
@@ -285,7 +294,7 @@ export default function Analytics() {
             </div>
           </div>
 
-          {/* 2. قسم أداء المشرفين (الكود الأصلي الخاص بك) */}
+          {/* قسم أداء المشرفين يظهر للمدير فقط */}
           {isMaster && (
             <div className="bg-gradient-to-br from-[#161a22] to-[#1a1010] border border-red-900/30 rounded-xl shadow-lg p-4 sm:p-6 mt-6">
               <h2 className="text-lg font-bold text-red-400 mb-6 flex items-center gap-2">👑 عين الصقر: أداء المشرفين (للمديرين فقط)</h2>
@@ -305,7 +314,9 @@ export default function Analytics() {
                       <tr key={sup.id} className="hover:bg-[#1b212b]/50 transition-colors">
                         <td className="p-4 font-bold text-white flex items-center gap-2">
                           <span className="text-lg">👔</span> {sup.full_name}
-                          {sup.role === 'master' && <span className="text-[10px] bg-red-900/50 text-red-400 px-2 py-0.5 rounded">مدير</span>}
+                          {(sup.role || '').toLowerCase() === 'master' && (
+                            <span className="text-[10px] bg-red-900/50 text-red-400 px-2 py-0.5 rounded">مدير</span>
+                          )}
                         </td>
                         <td className="p-4 text-center font-bold text-blue-400">{sup.totalStudents}</td>
                         <td className="p-4 text-center font-bold text-emerald-400">{sup.totalTeachers}</td>
