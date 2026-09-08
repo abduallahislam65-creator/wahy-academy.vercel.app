@@ -24,10 +24,13 @@ export default function Trials() {
     )
   );
 
-  const [trials, setTrials] = useState<any[]>([]);
+  const [rawTrials, setRawTrials] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
   const [currentUserId, setCurrentUserId] = useState<string>(''); 
+  const [isMaster, setIsMaster] = useState(false);
+  const [supervisorsList, setSupervisorsList] = useState<any[]>([]);
+  const [selectedSupFilter, setSelectedSupFilter] = useState<string>('all');
   const [showTrash, setShowTrash] = useState(false);
   
   const [searchQuery, setSearchQuery] = useState('');
@@ -43,7 +46,7 @@ export default function Trials() {
 
   // UI States
   const [isAddFormOpen, setIsAddFormOpen] = useState(false);
-  const [isTableOpen, setIsTableOpen] = useState(true); // State for collapsible table
+  const [isTableOpen, setIsTableOpen] = useState(true);
 
   const [rawMessage, setRawMessage] = useState('');
   const [studentInfo, setStudentInfo] = useState(''); 
@@ -114,7 +117,7 @@ export default function Trials() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'trials' },
         (payload) => {
-          fetchTrials();
+          fetchTrialsData(currentUserId, isMaster);
           if (payload.eventType === 'INSERT') {
             showToast('🔔 تم استلام ترايل جديد في النظام!', 'success');
           }
@@ -126,7 +129,7 @@ export default function Trials() {
       supabase.removeChannel(channel);
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [supabase]);
+  }, [supabase, currentUserId, isMaster]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -148,11 +151,8 @@ export default function Trials() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, filterStatus, filterTeacher, filterDate, showTrash]);
-
-  useEffect(() => {
     setSelectedTrials([]);
-  }, [showTrash, searchQuery, filterStatus, filterTeacher, filterDate]);
+  }, [searchQuery, filterStatus, filterTeacher, filterDate, showTrash, selectedSupFilter]);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -246,28 +246,56 @@ export default function Trials() {
 
   const fetchInitialData = async () => {
     const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      setCurrentUserId(user.id);
-      const { data: profile } = await supabase.from('profiles').select('full_name, accounting_whatsapp_link').eq('id', user.id).single();
-      if (profile) {
-        setCurrentUser(profile.full_name || 'موظف');
-        setAccountingLink(profile.accounting_whatsapp_link || '');
-      }
-    }
-    const { data: tData } = await supabase.from('teachers').select('id, full_name, gender, zoom_link, whatsapp_group_link').eq('is_active', true).eq('is_deleted', false);
-    if (tData) setTeachers(tData);
+    if (!user) return;
 
-    fetchTrials();
+    setCurrentUserId(user.id);
+    const { data: profile } = await supabase.from('profiles').select('full_name, role, accounting_whatsapp_link').eq('id', user.id).single();
+    const masterStatus = profile?.role === 'master' || profile?.role === 'admin';
+    setIsMaster(masterStatus);
+    setCurrentUser(profile?.full_name || 'موظف');
+    setAccountingLink(profile?.accounting_whatsapp_link || '');
+
+    if (masterStatus) {
+      const { data: sups } = await supabase.from('profiles').select('id, full_name').in('role', ['supervisor', 'master', 'admin']);
+      if (sups) setSupervisorsList(sups);
+    }
+
+    await fetchTrialsData(user.id, masterStatus);
   };
 
-  const fetchTrials = async () => {
-    const { data } = await supabase
+  const fetchTrialsData = async (userId: string, masterStatus: boolean) => {
+    let trialsQuery = supabase
       .from('trials')
-      .select('*, teachers(full_name, gender, zoom_link, whatsapp_group_link)')
+      .select('*, teachers(full_name, gender, zoom_link, whatsapp_group_link), supervisor_id')
       .eq('is_deleted', showTrash)
       .order('created_at', { ascending: false });
-    if (data) setTrials(data);
+
+    if (!masterStatus) {
+      trialsQuery = trialsQuery.eq('supervisor_id', userId);
+    }
+
+    let teachersQuery = supabase
+      .from('teachers')
+      .select('id, full_name, gender, zoom_link, whatsapp_group_link, supervisor_id')
+      .eq('is_active', true)
+      .eq('is_deleted', false);
+
+    if (!masterStatus) {
+      teachersQuery = teachersQuery.eq('supervisor_id', userId);
+    }
+
+    const [tDataRes, teachRes] = await Promise.all([trialsQuery, teachersQuery]);
+
+    if (tDataRes.data) setRawTrials(tDataRes.data);
+    if (teachRes.data) setTeachers(teachRes.data);
   };
+
+  const trials = useMemo(() => {
+    if (isMaster && selectedSupFilter !== 'all') {
+      return rawTrials.filter(t => t.supervisor_id === selectedSupFilter);
+    }
+    return rawTrials;
+  }, [rawTrials, isMaster, selectedSupFilter]);
 
   const teacherTrialCounts = useMemo(() => {
     const counts: { [key: string]: number } = {};
@@ -342,7 +370,7 @@ export default function Trials() {
     if (!error) {
       showToast(`تم تحديث حالة ${selectedTrials.length} ترايل بنجاح!`, 'success');
       setSelectedTrials([]);
-      fetchTrials();
+      fetchTrialsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء التحديث الجماعي.', 'error');
     }
@@ -361,7 +389,7 @@ export default function Trials() {
     if (!error) {
       showToast(`تم ${actionText} ${selectedTrials.length} ترايل بنجاح!`, 'success');
       setSelectedTrials([]);
-      fetchTrials();
+      fetchTrialsData(currentUserId, isMaster);
     } else {
       showToast(`حدث خطأ أثناء الإجراء الجماعي.`, 'error');
     }
@@ -377,7 +405,7 @@ export default function Trials() {
     
     if (!error) {
       showToast('تم تنظيف السلة بالكامل! 🧹', 'success');
-      fetchTrials();
+      fetchTrialsData(currentUserId, isMaster);
       setSelectedTrials([]);
     } else {
       showToast('حدث خطأ أثناء التنظيف.', 'error');
@@ -390,7 +418,7 @@ export default function Trials() {
     const { error } = await supabase.from('trials').delete().eq('id', trialId);
     if (!error) {
       showToast('تم الحذف النهائي بنجاح 🧹', 'success');
-      fetchTrials();
+      fetchTrialsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء الحذف.', 'error');
     }
@@ -511,8 +539,8 @@ export default function Trials() {
       localStorage.removeItem(`wahy_trial_draft_${currentUserId}`);
       setRawMessage(''); setStudentInfo(''); setSubjects(''); setFamilyGroupLink(''); setTeacherSearch(''); setTeacherId(''); setLocalTime(''); setStudentTime('');
       showToast('تم حجز الترايل بنجاح!', 'success');
-      fetchTrials();
-      setIsAddFormOpen(false); // Close form after success to show messages clearly
+      fetchTrialsData(currentUserId, isMaster);
+      setIsAddFormOpen(false); 
     }
     setLoading(false);
   };
@@ -618,7 +646,7 @@ export default function Trials() {
     } else {
       showToast('تم تحديث بيانات الترايل بنجاح!', 'success');
       setEditingTrial(null);
-      fetchTrials();
+      fetchTrialsData(currentUserId, isMaster);
     }
     setEditLoading(false);
   };
@@ -634,7 +662,7 @@ export default function Trials() {
 
     if (!error) {
       showToast(`تم ${actionText} بنجاح`, 'success');
-      fetchTrials();
+      fetchTrialsData(currentUserId, isMaster);
     } else {
       showToast(`حدث خطأ أثناء الإجراء`, 'error');
     }
@@ -693,14 +721,14 @@ export default function Trials() {
     setAccountMessage(msg);
     setSubscribingTrial(null);
     showToast('تم الاشتراك وإنشاء ملف الطالب بنجاح! 🎉', 'success');
-    fetchTrials(); 
+    fetchTrialsData(currentUserId, isMaster); 
   };
 
   const handleFailTrial = async (trialId: string) => {
     if(confirm('هل أنت متأكد أن الترايل لم ينجح؟')) {
       await supabase.from('trials').update({ status: 'failed' }).eq('id', trialId);
       showToast('تم تحديث الحالة.', 'success');
-      fetchTrials();
+      fetchTrialsData(currentUserId, isMaster);
     }
   };
 
@@ -865,55 +893,75 @@ export default function Trials() {
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      {/* شريط العنوان والفلتر التنفيذي للمدير */}
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-[#161a22] border border-[#232936] p-4 rounded-xl shadow-sm">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-200">
             {showTrash ? '🗑️ سلة محذوفات الترايلات' : 'نظام حجز الترايلات'}
           </h1>
           <p className="text-xs sm:text-sm text-gray-400 mt-1">
-            {showTrash ? 'ترايلات تم نقلها للسلة (يمكن استرجاعها)' : 'أتمتة وحجز الحصص التجريبية والمراسلات الذكية'}
+            {showTrash ? 'ترايلات تم نقلها للسلة (يمكن استرجاعها)' : `أتمتة الحصص التجريبية والمراسلات (${filteredTrials.length} ترايل معروض)`}
           </p>
         </div>
-        <div className="flex gap-2">
-          {!showTrash && (
-            <button
-              onClick={() => setIsAddFormOpen(!isAddFormOpen)}
-              className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/50 hover:bg-[#C5A059] hover:text-[#12151c] flex items-center gap-2"
-            >
-              <span>{isAddFormOpen ? '➖ إغلاق النموذج' : '➕ إضافة ترايل جديد'}</span>
-            </button>
+
+        <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+          {isMaster && (
+            <div className="flex items-center gap-2 bg-[#0d1015] border border-[#232936] px-3 py-1.5 rounded-lg">
+              <span className="text-xs font-bold text-[#C5A059]">عرض بيانات المشرف:</span>
+              <select
+                value={selectedSupFilter}
+                onChange={(e) => setSelectedSupFilter(e.target.value)}
+                className="bg-[#0d1015] text-white text-xs font-bold outline-none cursor-pointer border border-[#232936] rounded px-2 py-1"
+              >
+                <option value="all" className="bg-[#161a22] text-white">كل المشرفين (رؤية شاملة)</option>
+                {supervisorsList.map(sup => (
+                  <option key={sup.id} value={sup.id} className="bg-[#161a22] text-white">{sup.full_name}</option>
+                ))}
+              </select>
+            </div>
           )}
-          {!showTrash && (
+
+          <div className="flex gap-2">
+            {!showTrash && !isMaster && (
+              <button
+                onClick={() => setIsAddFormOpen(!isAddFormOpen)}
+                className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/50 hover:bg-[#C5A059] hover:text-[#12151c] flex items-center gap-2"
+              >
+                <span>{isAddFormOpen ? '➖ إغلاق النموذج' : '➕ إضافة ترايل جديد'}</span>
+              </button>
+            )}
+            {!showTrash && (
+              <button
+                onClick={handleExportCSV}
+                className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-emerald-600/20 text-emerald-400 border border-emerald-600/50 hover:bg-emerald-600 hover:text-white flex items-center gap-2"
+              >
+                <span>📊 تصدير Excel</span>
+              </button>
+            )}
+            {showTrash && trials.length > 0 && (
+              <button
+                onClick={handleEmptyTrash}
+                disabled={bulkLoading}
+                className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2"
+              >
+                <span>🧨 تنظيف السلة</span>
+              </button>
+            )}
             <button
-              onClick={handleExportCSV}
-              className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-emerald-600/20 text-emerald-400 border border-emerald-600/50 hover:bg-emerald-600 hover:text-white flex items-center gap-2"
+              onClick={() => setShowTrash(!showTrash)}
+              className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${
+                showTrash 
+                  ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' 
+                  : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'
+              }`}
             >
-              <span>📊 تصدير Excel</span>
+              <span>{showTrash ? '📝 عرض الترايلات الحالية' : '🗑️ سلة المحذوفات'}</span>
             </button>
-          )}
-          {showTrash && trials.length > 0 && (
-            <button
-              onClick={handleEmptyTrash}
-              disabled={bulkLoading}
-              className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2"
-            >
-              <span>🧨 تنظيف السلة</span>
-            </button>
-          )}
-          <button
-            onClick={() => setShowTrash(!showTrash)}
-            className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${
-              showTrash 
-                ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' 
-                : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'
-            }`}
-          >
-            <span>{showTrash ? '📝 عرض الترايلات الحالية' : '🗑️ سلة المحذوفات'}</span>
-          </button>
+          </div>
         </div>
       </div>
 
-      {!showTrash && isAddFormOpen && (
+      {!showTrash && isAddFormOpen && !isMaster && (
         <div className="animate-in fade-in slide-in-from-top-4 duration-300">
           <div className="bg-gradient-to-r from-[#161a22] to-[#1b212b] border border-blue-900/50 rounded-xl p-4 sm:p-6 shadow-[0_0_15px_rgba(59,130,246,0.1)] relative overflow-hidden mb-6">
             <div className="absolute top-0 right-0 w-1.5 h-full bg-blue-500"></div>
