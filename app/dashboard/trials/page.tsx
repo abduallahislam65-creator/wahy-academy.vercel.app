@@ -1,4 +1,3 @@
-// المسار: app/dashboard/trials/page.tsx
 "use client";
 
 import { useState, useEffect, useMemo, useRef } from 'react';
@@ -42,6 +41,10 @@ export default function Trials() {
   const [selectedTrials, setSelectedTrials] = useState<string[]>([]);
   const [bulkLoading, setBulkLoading] = useState(false);
 
+  // UI States
+  const [isAddFormOpen, setIsAddFormOpen] = useState(false);
+  const [isTableOpen, setIsTableOpen] = useState(true); // State for collapsible table
+
   const [rawMessage, setRawMessage] = useState('');
   const [studentInfo, setStudentInfo] = useState(''); 
   const [subjects, setSubjects] = useState(''); 
@@ -62,6 +65,8 @@ export default function Trials() {
   const [teacherSearch, setTeacherSearch] = useState('');
   const [isTeacherDropdownOpen, setIsTeacherDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  
+  const [activeTeacherStats, setActiveTeacherStats] = useState<{students: number, hours: number, trials: number} | null>(null);
 
   const [subscribingTrial, setSubscribingTrial] = useState<any>(null);
   const [sessionsCount, setSessionsCount] = useState('');
@@ -87,12 +92,13 @@ export default function Trials() {
   const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
   const editDropdownRef = useRef<HTMLDivElement>(null);
 
+  const [viewingMessages, setViewingMessages] = useState<any>(null);
+
   const showToast = (msg: string, type: 'success' | 'error') => {
     setToast({ msg, type });
     setTimeout(() => setToast({ msg: '', type: null }), 3000);
   };
 
-  // إذن الإشعارات للمتصفح
   useEffect(() => {
     if (typeof window !== 'undefined' && 'Notification' in window) {
       if (Notification.permission === 'default') {
@@ -101,7 +107,6 @@ export default function Trials() {
     }
   }, []);
 
-  // ⚡ إلغاء الـ setInterval المزعج واستبداله بـ Supabase Realtime Channels
   useEffect(() => {
     const channel = supabase
       .channel('trials-realtime-page')
@@ -109,7 +114,7 @@ export default function Trials() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'trials' },
         (payload) => {
-          fetchTrials(); // تحديث القائمة فوراً عند أي تغيير
+          fetchTrials();
           if (payload.eventType === 'INSERT') {
             showToast('🔔 تم استلام ترايل جديد في النظام!', 'success');
           }
@@ -177,9 +182,45 @@ export default function Trials() {
   useEffect(() => {
     if (teacherId && teachers.length > 0) {
       const selected = teachers.find(t => t.id === teacherId);
-      if (selected) setTeacherSearch(selected.full_name);
+      if (selected) {
+        setTeacherSearch(selected.full_name);
+        fetchTeacherStats(teacherId);
+      }
+    } else {
+        setActiveTeacherStats(null);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [teacherId, teachers]);
+
+  const fetchTeacherStats = async (tid: string) => {
+    const { data: teacherStudents } = await supabase
+      .from('students')
+      .select('sessions_count, session_duration')
+      .eq('teacher_id', tid)
+      .eq('status', 'active')
+      .eq('is_deleted', false);
+
+    let totalHours = 0;
+    let studentsCount = 0;
+    
+    if (teacherStudents) {
+      studentsCount = teacherStudents.length;
+      totalHours = teacherStudents.reduce((acc, curr) => acc + ((curr.sessions_count || 0) * (curr.session_duration || 0)) / 60, 0);
+    }
+
+    const { count: trialsCount } = await supabase
+      .from('trials')
+      .select('*', { count: 'exact', head: true })
+      .eq('teacher_id', tid)
+      .eq('status', 'pending')
+      .eq('is_deleted', false);
+
+    setActiveTeacherStats({
+      students: studentsCount,
+      hours: Number(totalHours.toFixed(1)),
+      trials: trialsCount || 0
+    });
+  };
 
   useEffect(() => {
     if (!trialDay) return;
@@ -461,7 +502,7 @@ export default function Trials() {
       const titleEn = selectedTeacher?.gender === 'female' ? 'Ms.' : 'Mr.';
       const formattedLocalTime = formatToAMPM(validatedData.localTime || '');
 
-      const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${validatedData.studentInfo}\nالمادة: ${validatedData.subjects}\nيوم الحصة: ${trialDay}\nالموعد بتوقيت الطالب: ${validatedData.studentTime}\nالموعد بتوقيتنا: ${formattedLocalTime}\nبالتوفيق!`;
+      const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${validatedData.studentInfo}\nالمادة: ${validatedData.subjects}\nيوم الحصة: ${trialDay}\nالموعد بتوقيت الطالب: ${validatedData.studentTime}\nالموعد بتوقيتنا: ${formattedLocalTime}\nمناسب مع حضرتك؟`;
       
       const familyMsg = `You have been scheduled with teacher ${titleEn} ${selectedTeacher?.full_name}, and your session is ${translateDay(trialDay)}, in shaa Allah, at ${validatedData.studentTime} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n${zoomLink}`;
       
@@ -471,6 +512,7 @@ export default function Trials() {
       setRawMessage(''); setStudentInfo(''); setSubjects(''); setFamilyGroupLink(''); setTeacherSearch(''); setTeacherId(''); setLocalTime(''); setStudentTime('');
       showToast('تم حجز الترايل بنجاح!', 'success');
       fetchTrials();
+      setIsAddFormOpen(false); // Close form after success to show messages clearly
     }
     setLoading(false);
   };
@@ -501,6 +543,38 @@ export default function Trials() {
     } else {
       setEditTeacherSearch('');
     }
+  };
+
+  const getArabicDayName = (dateString: string) => {
+      if (!dateString) return 'اليوم';
+      const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+      const date = new Date(dateString);
+      return days[date.getDay()];
+  };
+
+  const handleGenerateSavedMessages = (trial: any) => {
+      if (!trial) return;
+      
+      const teacher = teachers.find(t => t.id === trial.teacher_id);
+      const zoomLink = teacher?.zoom_link || '[يرجى إضافة رابط زووم للمعلم]';
+      const titleEn = teacher?.gender === 'female' ? 'Ms.' : 'Mr.';
+      const formattedLocalTime = formatToAMPM(trial.local_time || '');
+      
+      const dayAr = getArabicDayName(trial.trial_date);
+      const m:any = {'السبت':'on Saturday','الأحد':'on Sunday','الإثنين':'on Monday','الثلاثاء':'on Tuesday','الأربعاء':'on Wednesday','الخميس':'on Thursday','الجمعة':'on Friday'};
+      const dayEn = m[dayAr] || 'today';
+
+      const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${trial.student_name}\nالمادة: ${trial.subjects}\nيوم الحصة: ${dayAr}\nالموعد بتوقيت الطالب: ${trial.student_time}\nالموعد بتوقيتنا: ${formattedLocalTime}\nمناسب مع حضرتك؟`;
+      
+      const familyMsg = `You have been scheduled with teacher ${titleEn} ${teacher?.full_name || 'N/A'}, and your session is ${dayEn}, in shaa Allah, at ${trial.student_time} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n${zoomLink}`;
+
+      setViewingMessages({
+          teacherMsg, 
+          familyMsg, 
+          teacherWhatsApp: teacher?.whatsapp_group_link, 
+          familyWhatsApp: trial.family_group_link,
+          studentName: trial.student_name
+      });
   };
 
   const handleUpdateTrial = async (e: React.FormEvent) => {
@@ -803,6 +877,14 @@ export default function Trials() {
         <div className="flex gap-2">
           {!showTrash && (
             <button
+              onClick={() => setIsAddFormOpen(!isAddFormOpen)}
+              className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/50 hover:bg-[#C5A059] hover:text-[#12151c] flex items-center gap-2"
+            >
+              <span>{isAddFormOpen ? '➖ إغلاق النموذج' : '➕ إضافة ترايل جديد'}</span>
+            </button>
+          )}
+          {!showTrash && (
+            <button
               onClick={handleExportCSV}
               className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-emerald-600/20 text-emerald-400 border border-emerald-600/50 hover:bg-emerald-600 hover:text-white flex items-center gap-2"
             >
@@ -831,9 +913,9 @@ export default function Trials() {
         </div>
       </div>
 
-      {!showTrash && (
-        <>
-          <div className="bg-gradient-to-r from-[#161a22] to-[#1b212b] border border-blue-900/50 rounded-xl p-4 sm:p-6 shadow-[0_0_15px_rgba(59,130,246,0.1)] relative overflow-hidden">
+      {!showTrash && isAddFormOpen && (
+        <div className="animate-in fade-in slide-in-from-top-4 duration-300">
+          <div className="bg-gradient-to-r from-[#161a22] to-[#1b212b] border border-blue-900/50 rounded-xl p-4 sm:p-6 shadow-[0_0_15px_rgba(59,130,246,0.1)] relative overflow-hidden mb-6">
             <div className="absolute top-0 right-0 w-1.5 h-full bg-blue-500"></div>
             <h2 className="text-base sm:text-lg font-bold text-blue-400 mb-3 flex items-center gap-2">🤖 المحلل الذكي (Groq Systems)</h2>
             <div className="flex flex-col md:flex-row gap-4">
@@ -852,7 +934,7 @@ export default function Trials() {
             <h2 className="text-base sm:text-lg font-bold text-white mb-4 flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-[#C5A059]"></span> بيانات الترايل (الحفظ التلقائي يعمل 💾)
             </h2>
-            <form onSubmit={handleAddTrial} className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+            <form onSubmit={handleAddTrial} className="grid grid-cols-1 md:grid-cols-4 gap-4 items-start">
               <div className="col-span-1 md:col-span-2">
                 <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">أسماء الطلاب والأعمار</label>
                 <input type="text" value={studentInfo} onChange={(e) => setStudentInfo(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" required />
@@ -863,22 +945,46 @@ export default function Trials() {
               </div>
               
               <div className="col-span-1 relative" ref={dropdownRef}>
-                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم (مع الضغط الحالي)</label>
-                <input
-                  type="text"
-                  value={teacherSearch}
-                  onChange={(e) => {
-                    setTeacherSearch(e.target.value);
-                    setTeacherId('');
-                    setIsTeacherDropdownOpen(true);
-                  }}
-                  onFocus={() => setIsTeacherDropdownOpen(true)}
-                  placeholder="ابحث عن معلم..."
-                  className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
-                  required
-                />
+                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم</label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={teacherSearch}
+                    onChange={(e) => {
+                      setTeacherSearch(e.target.value);
+                      if(teacherId) setTeacherId('');
+                      setIsTeacherDropdownOpen(true);
+                    }}
+                    onFocus={(e) => {
+                      setIsTeacherDropdownOpen(true);
+                      e.target.select();
+                    }}
+                    placeholder="ابحث عن معلم..."
+                    className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059] pr-8"
+                    required
+                  />
+                  {teacherId && (
+                    <button 
+                      type="button" 
+                      onClick={() => { setTeacherId(''); setTeacherSearch(''); setIsTeacherDropdownOpen(true); }}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-red-400 text-lg transition-colors"
+                      title="مسح الاختيار"
+                    >
+                      ✖
+                    </button>
+                  )}
+                </div>
+
+                {activeTeacherStats && teacherId && (
+                  <div className="mt-2 bg-[#0d1015] border border-[#232936] rounded-md p-2 flex justify-between items-center text-[10px] sm:text-xs">
+                    <span className="text-emerald-400 font-bold">{activeTeacherStats.students} طلاب</span>
+                    <span className="text-blue-400 font-bold">{activeTeacherStats.hours} ساعة</span>
+                    <span className="text-orange-400 font-bold">{activeTeacherStats.trials} ترايلات</span>
+                  </div>
+                )}
+
                 {isTeacherDropdownOpen && filteredTeachersCombobox.length > 0 && (
-                  <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
+                  <ul className="absolute z-20 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
                     {filteredTeachersCombobox.map((t) => {
                       const count = teacherTrialCounts[t.id] || 0;
                       return (
@@ -935,21 +1041,24 @@ export default function Trials() {
                 <input type="time" value={localTime} onChange={(e) => setLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#1b212b] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" required />
               </div>
               
-              <div className="col-span-1 md:col-span-2">
+              <div className="col-span-1 md:col-span-4 mt-2">
                 <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-[#C5A059] to-[#D4AF37] hover:from-[#D4AF37] hover:to-[#C5A059] text-[#12151c] font-bold px-4 py-3.5 rounded-lg flex items-center justify-center gap-2 text-sm sm:text-base">
                   <span>💾</span> حجز الترايل وإنشاء المراسلات
                 </button>
               </div>
             </form>
           </div>
-        </>
+        </div>
       )}
 
       {generatedMessages && !showTrash && (
-        <div className="bg-[#1b212b] border border-emerald-900/50 rounded-xl p-4 sm:p-6 shadow-xl">
-          <h2 className="text-base sm:text-lg font-bold text-emerald-400 mb-4 border-b border-emerald-900/30 pb-2">
-            🚀 الأتمتة جاهزة! بضغطة زر أرسل الرسائل:
-          </h2>
+        <div className="bg-[#1b212b] border border-emerald-900/50 rounded-xl p-4 sm:p-6 shadow-xl animate-in fade-in slide-in-from-top-4">
+          <div className="flex justify-between items-center mb-4 border-b border-emerald-900/30 pb-2">
+            <h2 className="text-base sm:text-lg font-bold text-emerald-400">
+              🚀 الأتمتة جاهزة! بضغطة زر أرسل الرسائل:
+            </h2>
+            <button onClick={() => setGeneratedMessages(null)} className="text-gray-400 hover:text-white text-xs bg-[#232936] px-2 py-1 rounded">إغلاق</button>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="bg-[#0d1015] border border-[#232936] p-4 rounded-lg flex flex-col justify-between">
               <h3 className="text-sm font-bold text-[#9BA5B5] mb-2">رسالة المعلم (عربي)</h3>
@@ -1010,119 +1119,167 @@ export default function Trials() {
         </div>
       </div>
 
-      <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl shadow-lg overflow-hidden">
-        <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
-          <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5]">
+      <div className="bg-[#161a22]/90 border border-[#232936] rounded-xl shadow-lg overflow-hidden transition-all duration-300">
+        <div 
+          className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center cursor-pointer hover:bg-[#1b212b] transition-colors"
+          onClick={() => setIsTableOpen(!isTableOpen)}
+        >
+          <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5] select-none">
             {showTrash ? 'الترايلات المحذوفة' : 'سجل الترايلات'} ({filteredTrials.length})
           </h3>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-right min-w-[750px] text-xs sm:text-sm">
-            <thead className="bg-[#0d1015] text-[#6B7A90]">
-              <tr>
-                <th className="p-4 w-12 text-center">
-                  <input 
-                    type="checkbox" 
-                    onChange={handleSelectAll} 
-                    checked={selectedTrials.length === paginatedTrials.length && paginatedTrials.length > 0} 
-                    className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" 
-                  />
-                </th>
-                <th className="p-4">الأسرة / الطالب</th>
-                <th className="p-4">المعلم</th>
-                <th className="p-4">التاريخ والوقت</th>
-                <th className="p-4 text-center">الحالة</th>
-                <th className="p-4 text-center">الإجراءات</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#232936]">
-              {paginatedTrials.map((trial) => {
-                const overdue = trial.status === 'pending' && isOverdue(trial.trial_date) && !showTrash;
-                return (
-                  <tr key={trial.id} className={`hover:bg-[#1b212b]/50 ${selectedTrials.includes(trial.id) ? 'bg-[#C5A059]/10' : ''}`}>
-                    <td className="p-4 text-center">
-                      <input 
-                        type="checkbox" 
-                        checked={selectedTrials.includes(trial.id)} 
-                        onChange={() => handleSelectTrial(trial.id)} 
-                        className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" 
-                      />
-                    </td>
-                    <td className="p-4 cursor-pointer" onClick={() => handleSelectTrial(trial.id)}>
-                      <div className="font-bold text-white whitespace-nowrap">{trial.student_name}</div>
-                      <div className="text-[10px] sm:text-xs text-gray-500 mt-1 whitespace-nowrap">بواسطة: {trial.created_by_user || 'غير معروف'}</div>
-                    </td>
-                    <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap flex items-center gap-1 h-full pt-6">
-                      <span className={`text-[9px] px-1.5 py-0.5 rounded ${trial.teachers?.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
-                        {trial.teachers?.gender === 'female' ? 'أستاذة' : 'أستاذ'}
-                      </span>
-                      {trial.teachers?.full_name}
-                    </td>
-                    <td className={`p-4 font-semibold whitespace-nowrap ${overdue ? 'text-red-400' : 'text-gray-300'}`}>
-                      {trial.trial_date} <br/>
-                      <span className="text-[10px] text-gray-400">{formatToAMPM(trial.local_time)}</span>
-                      {trial.student_time && <span className="text-[10px] text-gray-500 block">({trial.student_time})</span>}
-                      {overdue && <span className="text-[10px] sm:text-xs block text-red-400 font-bold">⚠️ متأخر</span>}
-                    </td>
-                    <td className="p-4 text-center whitespace-nowrap">
-                      {trial.status === 'pending' && <span className="bg-blue-900/40 text-blue-400 px-2 py-1 rounded text-xs font-bold border border-blue-900/50">في الانتظار</span>}
-                      {trial.status === 'success' && <span className="bg-emerald-900/40 text-emerald-400 px-2 py-1 rounded text-xs font-bold border border-emerald-900/50">اشترك</span>}
-                      {trial.status === 'failed' && <span className="bg-red-900/40 text-red-400 px-2 py-1 rounded text-xs font-bold border border-red-900/50">فشل</span>}
-                    </td>
-                    <td className="p-4 flex justify-center gap-2 whitespace-nowrap">
-                      {!showTrash ? (
-                        <>
-                          <button onClick={() => openEditModal(trial)} title="تعديل بيانات الترايل" className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">✏️</button>
-                          
-                          {trial.status === 'pending' && (
-                            <>
-                              <button onClick={() => setSubscribingTrial(trial)} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">نجح 🍀</button>
-                              <button onClick={() => handleFailTrial(trial.id)} className="bg-orange-600/20 hover:bg-orange-600 text-orange-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">فشل ❌</button>
-                            </>
-                          )}
-                          <button onClick={() => handleToggleDelete(trial.id, false)} title="نقل للسلة" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">🗑️</button>
-                        </>
-                      ) : (
-                        <>
-                          <button onClick={() => handleToggleDelete(trial.id, true)} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️ استرجاع</button>
-                          <button onClick={() => handleHardDeleteSingle(trial.id)} className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌ حذف نهائي</button>
-                        </>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {paginatedTrials.length === 0 && (
-            <div className="p-8 text-center text-gray-500 font-bold text-sm">
-              لا توجد بيانات مطابقة للبحث أو الفلتر المختار.
-            </div>
-          )}
+          <button className="text-[#C5A059] font-bold text-sm select-none">
+            {isTableOpen ? '➖ إخفاء السجل' : '➕ عرض السجل'}
+          </button>
         </div>
         
-        {totalPages > 1 && (
-          <div className="p-4 border-t border-[#232936] flex justify-between items-center bg-[#0d1015]">
-            <button 
-              onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))} 
-              disabled={currentPage === 1} 
-              className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
-            >
-              السابق
-            </button>
-            <span className="text-sm font-bold text-[#9BA5B5]">
-              صفحة {currentPage} من {totalPages}
-            </span>
-            <button 
-              onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))} 
-              disabled={currentPage === totalPages} 
-              className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
-            >
-              التالي
-            </button>
+        {isTableOpen && (
+          <div className="animate-in fade-in duration-200">
+            <div className="overflow-x-auto">
+              <table className="w-full text-right min-w-[850px] text-xs sm:text-sm">
+                <thead className="bg-[#0d1015] text-[#6B7A90]">
+                  <tr>
+                    <th className="p-4 w-12 text-center">
+                      <input 
+                        type="checkbox" 
+                        onChange={handleSelectAll} 
+                        checked={selectedTrials.length === paginatedTrials.length && paginatedTrials.length > 0} 
+                        className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" 
+                      />
+                    </th>
+                    <th className="p-4">الأسرة / الطالب</th>
+                    <th className="p-4">المعلم</th>
+                    <th className="p-4">التاريخ والوقت</th>
+                    <th className="p-4 text-center">الحالة</th>
+                    <th className="p-4 text-center">الإجراءات</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#232936]">
+                  {paginatedTrials.map((trial) => {
+                    const overdue = trial.status === 'pending' && isOverdue(trial.trial_date) && !showTrash;
+                    return (
+                      <tr key={trial.id} className={`hover:bg-[#1b212b]/50 ${selectedTrials.includes(trial.id) ? 'bg-[#C5A059]/10' : ''}`}>
+                        <td className="p-4 text-center">
+                          <input 
+                            type="checkbox" 
+                            checked={selectedTrials.includes(trial.id)} 
+                            onChange={() => handleSelectTrial(trial.id)} 
+                            className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" 
+                          />
+                        </td>
+                        <td className="p-4 cursor-pointer" onClick={() => handleSelectTrial(trial.id)}>
+                          <div className="font-bold text-white whitespace-nowrap">{trial.student_name}</div>
+                          <div className="text-[10px] sm:text-xs text-gray-500 mt-1 whitespace-nowrap">بواسطة: {trial.created_by_user || 'غير معروف'}</div>
+                        </td>
+                        <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap flex items-center gap-1 h-full pt-6">
+                          <span className={`text-[9px] px-1.5 py-0.5 rounded ${trial.teachers?.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                            {trial.teachers?.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                          </span>
+                          {trial.teachers?.full_name}
+                        </td>
+                        <td className={`p-4 font-semibold whitespace-nowrap ${overdue ? 'text-red-400' : 'text-gray-300'}`}>
+                          {trial.trial_date} <br/>
+                          <span className="text-[10px] text-gray-400">{formatToAMPM(trial.local_time)}</span>
+                          {trial.student_time && <span className="text-[10px] text-gray-500 block">({trial.student_time})</span>}
+                          {overdue && <span className="text-[10px] sm:text-xs block text-red-400 font-bold">⚠️ متأخر</span>}
+                        </td>
+                        <td className="p-4 text-center whitespace-nowrap">
+                          {trial.status === 'pending' && <span className="bg-blue-900/40 text-blue-400 px-2 py-1 rounded text-xs font-bold border border-blue-900/50">في الانتظار</span>}
+                          {trial.status === 'success' && <span className="bg-emerald-900/40 text-emerald-400 px-2 py-1 rounded text-xs font-bold border border-emerald-900/50">اشترك</span>}
+                          {trial.status === 'failed' && <span className="bg-red-900/40 text-red-400 px-2 py-1 rounded text-xs font-bold border border-red-900/50">فشل</span>}
+                        </td>
+                        <td className="p-4 flex justify-center gap-2 whitespace-nowrap">
+                          {!showTrash ? (
+                            <>
+                              {trial.status === 'pending' && (
+                                <button onClick={() => handleGenerateSavedMessages(trial)} title="عرض وإرسال الرسائل" className="bg-blue-900/20 hover:bg-blue-600 text-blue-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">
+                                  رسائل 💬
+                                </button>
+                              )}
+                              <button onClick={() => openEditModal(trial)} title="تعديل بيانات الترايل" className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">✏️</button>
+                              
+                              {trial.status === 'pending' && (
+                                <>
+                                  <button onClick={() => setSubscribingTrial(trial)} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">نجح 🍀</button>
+                                  <button onClick={() => handleFailTrial(trial.id)} className="bg-orange-600/20 hover:bg-orange-600 text-orange-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">فشل ❌</button>
+                                </>
+                              )}
+                              <button onClick={() => handleToggleDelete(trial.id, false)} title="نقل للسلة" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">🗑️</button>
+                            </>
+                          ) : (
+                            <>
+                              <button onClick={() => handleToggleDelete(trial.id, true)} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️ استرجاع</button>
+                              <button onClick={() => handleHardDeleteSingle(trial.id)} className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌ حذف نهائي</button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {paginatedTrials.length === 0 && (
+                <div className="p-8 text-center text-gray-500 font-bold text-sm">
+                  لا توجد بيانات مطابقة للبحث أو الفلتر المختار.
+                </div>
+              )}
+            </div>
+            
+            {totalPages > 1 && (
+              <div className="p-4 border-t border-[#232936] flex justify-between items-center bg-[#0d1015]">
+                <button 
+                  onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))} 
+                  disabled={currentPage === 1} 
+                  className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
+                >
+                  السابق
+                </button>
+                <span className="text-sm font-bold text-[#9BA5B5]">
+                  صفحة {currentPage} من {totalPages}
+                </span>
+                <button 
+                  onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))} 
+                  disabled={currentPage === totalPages} 
+                  className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors"
+                >
+                  التالي
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
+
+      {viewingMessages && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+          <div className="bg-[#161a22] border border-blue-900/50 rounded-2xl p-6 w-full max-w-4xl shadow-[0_0_30px_rgba(59,130,246,0.15)] max-h-[90vh] overflow-y-auto animate-in zoom-in-95 duration-200">
+            <div className="flex justify-between items-center mb-6 border-b border-[#232936] pb-3">
+              <h2 className="text-lg font-bold text-blue-400 flex items-center gap-2">
+                💬 رسائل المراسلة لـ ({viewingMessages.studentName})
+              </h2>
+              <button onClick={() => setViewingMessages(null)} className="text-gray-400 hover:text-white bg-[#232936] hover:bg-red-900/50 px-3 py-1.5 rounded-lg transition-colors text-sm font-bold">
+                إغلاق ✖
+              </button>
+            </div>
+            
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className="bg-[#0d1015] border border-[#232936] p-4 rounded-lg flex flex-col justify-between">
+                <h3 className="text-sm font-bold text-[#9BA5B5] mb-2">رسالة المعلم (عربي)</h3>
+                <textarea readOnly value={viewingMessages.teacherMsg} className="w-full h-40 bg-transparent text-white text-sm resize-none outline-none mb-3" />
+                <button onClick={() => sendToWhatsApp(viewingMessages.teacherMsg, viewingMessages.teacherWhatsApp)} className="w-full bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-600/50 font-bold py-2.5 rounded-lg transition-colors text-sm">
+                  نسخ وفتح جروب المعلم 📱
+                </button>
+              </div>
+              <div className="bg-[#0d1015] border border-[#232936] p-4 rounded-lg flex flex-col justify-between">
+                <h3 className="text-sm font-bold text-[#9BA5B5] mb-2">رسالة الأسرة (إنجليزي)</h3>
+                <textarea readOnly value={viewingMessages.familyMsg} className="w-full h-40 bg-transparent text-white text-sm resize-none outline-none mb-3 text-left" dir="ltr" />
+                <button onClick={() => sendToWhatsApp(viewingMessages.familyMsg, viewingMessages.familyWhatsApp)} className="w-full bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 font-bold py-2.5 rounded-lg transition-colors text-sm">
+                  نسخ وفتح جروب الأسرة 📱
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {editingTrial && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
@@ -1175,19 +1332,34 @@ export default function Trials() {
               
               <div className="relative" ref={editDropdownRef}>
                 <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تغيير المعلم</label>
-                <input
-                  type="text"
-                  value={editTeacherSearch}
-                  onChange={(e) => {
-                    setTeacherSearch(e.target.value);
-                    setEditTeacherId('');
-                    setIsEditTeacherDropdownOpen(true);
-                  }}
-                  onFocus={() => setIsEditTeacherDropdownOpen(true)}
-                  placeholder="ابحث عن معلم..."
-                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
-                  required
-                />
+                <div className="relative">
+                  <input
+                    type="text"
+                    value={editTeacherSearch}
+                    onChange={(e) => {
+                      setEditTeacherSearch(e.target.value);
+                      if(editTeacherId) setEditTeacherId('');
+                      setIsEditTeacherDropdownOpen(true);
+                    }}
+                    onFocus={(e) => {
+                      setIsEditTeacherDropdownOpen(true);
+                      e.target.select();
+                    }}
+                    placeholder="ابحث عن معلم..."
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059] pr-8"
+                    required
+                  />
+                  {editTeacherId && (
+                    <button 
+                      type="button" 
+                      onClick={() => { setEditTeacherId(''); setEditTeacherSearch(''); setIsEditTeacherDropdownOpen(true); }}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-red-400 text-lg transition-colors"
+                      title="مسح الاختيار"
+                    >
+                      ✖
+                    </button>
+                  )}
+                </div>
                 {isEditTeacherDropdownOpen && filteredEditTeachersCombobox.length > 0 && (
                   <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
                     {filteredEditTeachersCombobox.map((t) => {
@@ -1266,7 +1438,7 @@ export default function Trials() {
       )}
 
       {accountMessage && !showTrash && (
-        <div className="bg-[#1b212b] border border-[#C5A059]/50 rounded-xl p-4 sm:p-6 shadow-xl">
+        <div className="bg-[#1b212b] border border-[#C5A059]/50 rounded-xl p-4 sm:p-6 shadow-xl animate-in zoom-in-95">
           <div className="flex justify-between items-center mb-2">
             <h3 className="text-sm font-bold text-[#C5A059]">رسالة الحسابات جاهزة!</h3>
             <button onClick={() => setShowAccountingInput(!showAccountingInput)} className="text-xs text-gray-400 hover:text-white transition-colors">
