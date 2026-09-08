@@ -34,10 +34,18 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [overdueTrials, setOverdueTrials] = useState<any[]>([]);
   const [dueSubscriptions, setDueSubscriptions] = useState<any[]>([]);
   const [conflicts, setConflicts] = useState<string[]>([]);
+  
+  // State للإشعارات المتجاهلة (المقروءة/المحذوفة محلياً)
+  const [dismissedAlerts, setDismissedAlerts] = useState<string[]>([]);
 
   useEffect(() => {
     checkUser().then((userObj) => {
-      if (userObj) fetchNotifications(userObj.id, userObj.isMaster);
+      if (userObj) {
+        // تحميل الإشعارات المخفية الخاصة بهذا المستخدم من الذاكرة المحلية
+        const savedDismissed = JSON.parse(localStorage.getItem(`dismissed_alerts_${userObj.id}`) || '[]');
+        setDismissedAlerts(savedDismissed);
+        fetchNotifications(userObj.id, userObj.isMaster);
+      }
     });
     requestNotificationPermission();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -97,10 +105,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const fetchNotifications = async (userId: string, masterStatus: boolean) => {
     const todayStr = getCairoDateStr();
     
+    // قاموس المشرفين (للمدير فقط) لمعرفة من المسؤول عن الترايل/الطالب
+    let supervisorsMap: Record<string, string> = {};
+    if (masterStatus) {
+      const { data: profs } = await supabase.from('profiles').select('id, full_name');
+      if (profs) {
+        profs.forEach(p => { supervisorsMap[p.id] = p.full_name; });
+      }
+    }
+    
     // 1. جلب الترايلات وتطبيق عزل البيانات (RBAC)
     let trialsQuery = supabase
       .from('trials')
-      .select('id, student_name, trial_date, local_time, teacher_id, status, teachers(full_name)')
+      .select('id, student_name, trial_date, local_time, teacher_id, supervisor_id, status, teachers(full_name)')
       .eq('status', 'pending')
       .eq('is_deleted', false);
     
@@ -111,7 +128,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     // 2. جلب الطلاب النشطين وتطبيق عزل البيانات (RBAC)
     let studentsQuery = supabase
       .from('students')
-      .select('id, student_name, subscription_date, created_at, teachers(full_name)')
+      .select('id, student_name, subscription_date, created_at, supervisor_id, teachers(full_name)')
       .eq('status', 'active')
       .eq('is_deleted', false);
       
@@ -125,8 +142,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     let conflictNames: string[] = [];
 
     if (trialsData) {
-      tOverdue = trialsData.filter(t => t.trial_date < todayStr);
-      tToday = trialsData.filter(t => t.trial_date === todayStr);
+      // إرفاق اسم المشرف
+      const enrichedTrials = trialsData.map(t => ({
+        ...t,
+        supervisorName: masterStatus ? (supervisorsMap[t.supervisor_id] || 'غير محدد') : ''
+      }));
+
+      tOverdue = enrichedTrials.filter(t => t.trial_date < todayStr);
+      tToday = enrichedTrials.filter(t => t.trial_date === todayStr);
 
       const timeSlots: { [key: string]: number } = {};
       tToday.forEach(t => {
@@ -161,7 +184,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             sDue.push({ 
               ...student, 
               diffDays, 
-              nextRenewalStr: nextRenewal.toLocaleDateString('en-GB') 
+              nextRenewalStr: nextRenewal.toLocaleDateString('en-GB'),
+              supervisorName: masterStatus ? (supervisorsMap[student.supervisor_id] || 'غير محدد') : ''
             });
           }
         }
@@ -207,6 +231,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   };
 
+  const handleDismissAlert = (alertId: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const newDismissed = [...dismissedAlerts, alertId];
+    setDismissedAlerts(newDismissed);
+    localStorage.setItem(`dismissed_alerts_${currentUserId}`, JSON.stringify(newDismissed));
+  };
+
   const formatToAMPM = (time24: string) => {
     if (!time24) return '';
     const [hourString, minute] = time24.split(':');
@@ -232,7 +264,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { name: 'الماليات والرواتب', href: '/dashboard/finances', icon: '💰' },
   ];
 
-  const totalImportantAlerts = overdueTrials.length + conflicts.length + dueSubscriptions.length;
+  // تصفية الإشعارات بناءً على قائمة التجاهل للحصول على العدد الحقيقي المعروض
+  const visibleConflicts = conflicts.filter(c => !dismissedAlerts.includes(`conflict_${c}`));
+  const visibleOverdue = overdueTrials.filter(t => !dismissedAlerts.includes(`overdue_${t.id}`));
+  const visibleSubs = dueSubscriptions.filter(s => !dismissedAlerts.includes(`sub_${s.id}`));
+  const visibleToday = todayTrials.filter(t => !dismissedAlerts.includes(`today_${t.id}`));
+
+  const totalImportantAlerts = visibleOverdue.length + visibleConflicts.length + visibleSubs.length;
 
   return (
     <>
@@ -303,9 +341,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                       {totalImportantAlerts}
                     </span>
                   )}
-                  {totalImportantAlerts === 0 && todayTrials.length > 0 && (
+                  {totalImportantAlerts === 0 && visibleToday.length > 0 && (
                     <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-blue-500 text-white text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-[#161a22] px-1">
-                      {todayTrials.length}
+                      {visibleToday.length}
                     </span>
                   )}
                 </button>
@@ -317,58 +355,84 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                       
                       <div className="p-3 border-b border-[#232936] bg-[#161a22] flex justify-between items-center">
                         <h3 className="font-bold text-sm text-gray-200">الإشعارات والتنبيهات 🔔</h3>
-                        <span className={`text-xs px-2 py-1 rounded font-bold border ${totalImportantAlerts > 0 ? 'bg-red-500/20 text-red-400 border-red-500/30' : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'}`}>
+                        <span className={`text-[10px] px-2 py-1 rounded font-bold border ${totalImportantAlerts > 0 ? 'bg-red-500/20 text-red-400 border-red-500/30' : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'}`}>
                           {totalImportantAlerts} مهام حرجة
                         </span>
                       </div>
                       
                       <div className="max-h-[70vh] overflow-y-auto p-2 space-y-2">
                         
-                        {conflicts.length > 0 && (
-                          <div className="bg-red-900/20 border border-red-900/50 p-3 rounded-lg">
-                            <h4 className="text-red-400 font-bold text-xs mb-1 flex items-center gap-1"><span>⚠️</span> تضارب مواعيد!</h4>
-                            <p className="text-[11px] text-gray-300 mb-2">تضارب لدى: {conflicts.join('، ')}</p>
-                            <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] bg-red-600/30 hover:bg-red-600 text-white px-2 py-1 rounded transition-colors inline-block font-bold">حل المشكلة في الجدول</Link>
+                        {/* تضارب المواعيد */}
+                        {visibleConflicts.map(c => (
+                          <div key={`conflict_${c}`} className="bg-red-900/10 border border-red-900/30 p-3 rounded-lg flex justify-between items-start hover:border-red-500/50 transition-colors group">
+                            <div>
+                              <h4 className="text-red-400 font-bold text-xs mb-1 flex items-center gap-1"><span>⚠️</span> تضارب مواعيد!</h4>
+                              <p className="text-[11px] text-gray-300 mb-2">المعلم <span className="font-bold">{c}</span> لديه أكثر من حصة في نفس الوقت.</p>
+                              <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] text-red-300 hover:text-red-100 underline">الذهاب للجدول للحل ➔</Link>
+                            </div>
+                            <button onClick={(e) => handleDismissAlert(`conflict_${c}`, e)} className="text-gray-500 hover:text-red-400 p-1 rounded bg-[#161a22] opacity-50 group-hover:opacity-100 transition-all" title="إخفاء من الإشعارات">✖</button>
                           </div>
-                        )}
+                        ))}
 
-                        {overdueTrials.length > 0 && (
-                          <div className="bg-orange-900/20 border border-orange-900/50 p-3 rounded-lg">
-                            <h4 className="text-orange-400 font-bold text-xs mb-1 flex items-center gap-1"><span>🚨</span> {overdueTrials.length} ترايلات فائتة</h4>
-                            <p className="text-[11px] text-gray-300 mb-2">ترايلات مضى موعدها ولم يُسجل لها نجاح أو فشل.</p>
-                            <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] bg-orange-600/30 hover:bg-orange-600 text-white px-2 py-1 rounded transition-colors inline-block font-bold">الذهاب للإغلاق</Link>
+                        {/* الترايلات الفائتة المفصلة */}
+                        {visibleOverdue.map(t => (
+                          <div key={`overdue_${t.id}`} className="bg-orange-900/10 border border-orange-900/30 p-3 rounded-lg flex justify-between items-start hover:border-orange-500/50 transition-colors group">
+                            <div className="flex-1 pr-2">
+                              <h4 className="text-orange-400 font-bold text-xs mb-1 flex items-center gap-1"><span>🚨</span> ترايل فائت: {t.student_name}</h4>
+                              <p className="text-[10px] text-gray-400 mb-1">المعلم: {t.teachers?.full_name || 'غير محدد'}</p>
+                              {isMaster && <p className="text-[10px] text-[#C5A059] mb-2 font-bold bg-[#C5A059]/10 px-2 py-0.5 rounded inline-block">المشرف: {t.supervisorName}</p>}
+                              <div className="mt-1">
+                                <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] text-orange-300 hover:text-orange-100 underline">إغلاق الترايل ➔</Link>
+                              </div>
+                            </div>
+                            <button onClick={(e) => handleDismissAlert(`overdue_${t.id}`, e)} className="text-gray-500 hover:text-orange-400 p-1 rounded bg-[#161a22] opacity-50 group-hover:opacity-100 transition-all" title="إخفاء من الإشعارات">✖</button>
                           </div>
-                        )}
+                        ))}
 
-                        {dueSubscriptions.length > 0 && (
-                          <div className="bg-[#C5A059]/10 border border-[#C5A059]/30 p-3 rounded-lg">
-                            <h4 className="text-[#C5A059] font-bold text-xs mb-1 flex items-center gap-1"><span>💰</span> {dueSubscriptions.length} اشتراكات مستحقة</h4>
-                            <p className="text-[11px] text-gray-300 mb-2">طلاب اقترب أو حان موعد تجديد اشتراكهم.</p>
-                            <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] bg-[#C5A059]/30 hover:bg-[#C5A059] text-white px-2 py-1 rounded transition-colors inline-block font-bold">إدارة الاشتراكات</Link>
+                        {/* الاشتراكات المستحقة المفصلة */}
+                        {visibleSubs.map(s => (
+                          <div key={`sub_${s.id}`} className="bg-[#C5A059]/5 border border-[#C5A059]/20 p-3 rounded-lg flex justify-between items-start hover:border-[#C5A059]/50 transition-colors group">
+                            <div className="flex-1 pr-2">
+                              <h4 className="text-[#C5A059] font-bold text-xs mb-1 flex items-center gap-1"><span>💰</span> اشتراك: {s.student_name}</h4>
+                              <p className="text-[10px] text-gray-400 mb-1">
+                                <span className={`font-bold ${s.diffDays < 0 ? 'text-red-400' : 'text-orange-400'}`}>
+                                  {s.diffDays < 0 ? `متأخر ${Math.abs(s.diffDays)} يوم` : `يستحق خلال ${s.diffDays} أيام`}
+                                </span>
+                              </p>
+                              {isMaster && <p className="text-[10px] text-emerald-400 mb-2 font-bold bg-emerald-900/20 px-2 py-0.5 rounded inline-block">المشرف: {s.supervisorName}</p>}
+                              <div className="mt-1">
+                                <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] text-[#C5A059] hover:text-white underline">الذهاب للرادار ➔</Link>
+                              </div>
+                            </div>
+                            <button onClick={(e) => handleDismissAlert(`sub_${s.id}`, e)} className="text-gray-500 hover:text-[#C5A059] p-1 rounded bg-[#161a22] opacity-50 group-hover:opacity-100 transition-all" title="إخفاء من الإشعارات">✖</button>
                           </div>
-                        )}
+                        ))}
 
-                        {todayTrials.length > 0 && (
-                          <div className="bg-[#232936]/50 border border-[#232936] p-3 rounded-lg mt-2">
-                            <h4 className="text-blue-400 font-bold text-xs mb-2 flex items-center gap-1"><span>⚡</span> حصص اليوم ({todayTrials.length})</h4>
-                            <div className="space-y-2">
-                              {todayTrials.map(t => (
-                                <Link key={t.id} href="/dashboard/trials" onClick={() => setIsNotificationsOpen(false)} className="block bg-[#161a22] p-2 rounded border border-[#232936] hover:border-blue-500/50 transition-colors">
-                                  <div className="flex justify-between items-center mb-1">
-                                    <span className="text-[11px] font-bold text-white truncate max-w-[120px]">{t.student_name}</span>
-                                    <span className="text-[10px] text-[#C5A059]">{formatToAMPM(t.local_time)}</span>
-                                  </div>
-                                  <div className="text-[9px] text-gray-400">مع: {t.teachers?.full_name || 'غير محدد'}</div>
-                                </Link>
+                        {/* حصص اليوم المفصلة */}
+                        {visibleToday.length > 0 && (
+                          <div className="bg-[#232936]/30 border border-[#232936] p-2 rounded-lg mt-2">
+                            <h4 className="text-blue-400 font-bold text-xs mb-2 flex items-center gap-1 px-1"><span>⚡</span> حصص اليوم ({visibleToday.length})</h4>
+                            <div className="space-y-1.5">
+                              {visibleToday.map(t => (
+                                <div key={`today_${t.id}`} className="bg-[#161a22] p-2 rounded border border-[#232936] hover:border-blue-500/50 transition-colors flex justify-between items-center group">
+                                  <Link href="/dashboard/trials" onClick={() => setIsNotificationsOpen(false)} className="flex-1 block">
+                                    <div className="flex justify-between items-center mb-1">
+                                      <span className="text-[11px] font-bold text-white truncate max-w-[120px]">{t.student_name}</span>
+                                      <span className="text-[10px] text-[#C5A059]">{formatToAMPM(t.local_time)}</span>
+                                    </div>
+                                    <div className="text-[9px] text-gray-400">مع: {t.teachers?.full_name || 'غير محدد'}</div>
+                                  </Link>
+                                  <button onClick={(e) => handleDismissAlert(`today_${t.id}`, e)} className="text-gray-500 hover:text-blue-400 p-1 ml-1 rounded hover:bg-[#1b212b] opacity-0 group-hover:opacity-100 transition-all">✖</button>
+                                </div>
                               ))}
                             </div>
                           </div>
                         )}
 
-                        {totalImportantAlerts === 0 && todayTrials.length === 0 && (
-                          <div className="p-6 text-center text-sm text-gray-500 font-bold flex flex-col items-center gap-2">
-                            <span className="text-3xl">🎉</span>
-                            الرادار نظيف! لا توجد تنبيهات.
+                        {totalImportantAlerts === 0 && visibleToday.length === 0 && (
+                          <div className="p-8 text-center text-gray-500 font-bold flex flex-col items-center gap-2">
+                            <span className="text-4xl mb-2">🎉</span>
+                            الرادار نظيف تماماً! <br/> لا توجد مهام أو إشعارات معلقة.
                           </div>
                         )}
                       </div>
