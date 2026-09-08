@@ -32,10 +32,13 @@ export default function Students() {
     )
   );
 
-  const [students, setStudents] = useState<any[]>([]);
+  const [rawStudents, setRawStudents] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
   const [currentUserId, setCurrentUserId] = useState<string>('');
+  const [isMaster, setIsMaster] = useState(false);
+  const [supervisorsList, setSupervisorsList] = useState<any[]>([]);
+  const [selectedSupFilter, setSelectedSupFilter] = useState<string>('all');
   const [showTrash, setShowTrash] = useState(false);
   
   const [searchQuery, setSearchQuery] = useState('');
@@ -131,7 +134,7 @@ export default function Students() {
   useEffect(() => {
     setCurrentPage(1);
     setSelectedStudents([]);
-  }, [searchQuery, filterStatus, filterTeacher, filterBilling, showTrash]);
+  }, [searchQuery, filterStatus, filterTeacher, filterBilling, showTrash, selectedSupFilter]);
 
   useEffect(() => {
     if (teacherId && teachers.length > 0) {
@@ -178,26 +181,55 @@ export default function Students() {
 
   const fetchInitialData = async () => {
     const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      setCurrentUserId(user.id);
-      const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
-      if (profile) setCurrentUser(profile.full_name || 'موظف');
-    }
-    
-    const { data: tData } = await supabase.from('teachers').select('id, full_name, gender').eq('is_active', true).eq('is_deleted', false);
-    if (tData) setTeachers(tData);
+    if (!user) return;
 
-    fetchStudents();
+    setCurrentUserId(user.id);
+    const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', user.id).single();
+    const masterStatus = profile?.role === 'master' || profile?.role === 'admin';
+    setIsMaster(masterStatus);
+    setCurrentUser(profile?.full_name || 'موظف');
+
+    if (masterStatus) {
+      const { data: sups } = await supabase.from('profiles').select('id, full_name').in('role', ['supervisor', 'master', 'admin']);
+      if (sups) setSupervisorsList(sups);
+    }
+
+    await fetchStudentsData(user.id, masterStatus);
   };
 
-  const fetchStudents = async () => {
-    const { data } = await supabase
+  const fetchStudentsData = async (userId: string, masterStatus: boolean) => {
+    let studentsQuery = supabase
       .from('students')
-      .select('*, teachers(full_name, gender)')
+      .select('*, teachers(full_name, gender), supervisor_id')
       .eq('is_deleted', showTrash)
       .order('created_at', { ascending: false });
-    if (data) setStudents(data);
+
+    if (!masterStatus) {
+      studentsQuery = studentsQuery.eq('supervisor_id', userId);
+    }
+
+    let teachersQuery = supabase
+      .from('teachers')
+      .select('id, full_name, gender, supervisor_id')
+      .eq('is_active', true)
+      .eq('is_deleted', false);
+
+    if (!masterStatus) {
+      teachersQuery = teachersQuery.eq('supervisor_id', userId);
+    }
+
+    const [sRes, tRes] = await Promise.all([studentsQuery, teachersQuery]);
+
+    if (sRes.data) setRawStudents(sRes.data);
+    if (tRes.data) setTeachers(tRes.data);
   };
+
+  const students = useMemo(() => {
+    if (isMaster && selectedSupFilter !== 'all') {
+      return rawStudents.filter(s => s.supervisor_id === selectedSupFilter);
+    }
+    return rawStudents;
+  }, [rawStudents, isMaster, selectedSupFilter]);
 
   const filteredStudents = useMemo(() => {
     let filtered = students;
@@ -251,7 +283,7 @@ export default function Students() {
     if (!error) {
       showToast(`تم تحديث حالة ${selectedStudents.length} طالب بنجاح!`, 'success');
       setSelectedStudents([]);
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء التحديث الجماعي.', 'error');
     }
@@ -270,7 +302,7 @@ export default function Students() {
     if (!error) {
       showToast(`تم ${actionText} ${selectedStudents.length} طالب بنجاح!`, 'success');
       setSelectedStudents([]);
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast(`حدث خطأ أثناء الإجراء الجماعي.`, 'error');
     }
@@ -326,7 +358,7 @@ export default function Students() {
       setFullName(''); setAge(''); setSubjects(''); setTeacherId(''); setTeacherSearch(''); setFamilyGroupLink('');
       setSessionsCount(''); setHourlyRate(''); setSubscriptionDate(new Date().toISOString().split('T')[0]);
       setIsAddFormOpen(false);
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     }
     setLoading(false);
   };
@@ -352,7 +384,7 @@ export default function Students() {
 
     if (!error) {
       showToast('تم تحديث حالة الطالب بنجاح.', 'success');
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء التحديث.', 'error');
     }
@@ -373,7 +405,7 @@ export default function Students() {
     if (!error) {
       showToast('تم تسجيل التوقف المؤقت بنجاح ⏸️', 'success');
       setPausingStudent(null);
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء تسجيل التوقف.', 'error');
     }
@@ -384,7 +416,7 @@ export default function Students() {
     const { error } = await supabase.from('students').update({ billing_status: newBilling }).eq('id', studentId);
     if (!error) {
       showToast('تم تحديث حالة الفاتورة.', 'success');
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ.', 'error');
     }
@@ -457,7 +489,7 @@ export default function Students() {
     if (!error) {
       showToast('تم تحديث بيانات الطالب بنجاح!', 'success');
       setEditingStudent(null);
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء تحديث البيانات', 'error');
     }
@@ -475,7 +507,7 @@ export default function Students() {
 
     if (!error) {
       showToast(`تم ${actionText} بنجاح`, 'success');
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast(`حدث خطأ أثناء الإجراء`, 'error');
     }
@@ -488,7 +520,7 @@ export default function Students() {
     
     if (!error) {
       showToast('تم الحذف النهائي بنجاح 🧹', 'success');
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء الحذف النهائي.', 'error');
     }
@@ -503,7 +535,7 @@ export default function Students() {
     
     if (!error) {
       showToast('تم تنظيف السلة بالكامل! 🧹', 'success');
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
       setSelectedStudents([]);
     } else {
       showToast('حدث خطأ أثناء تنظيف السلة.', 'error');
@@ -657,12 +689,9 @@ export default function Students() {
     return returnDate <= today;
   };
 
-  // خوارزمية التجديد (يضيف 30 يوماً لتاريخ الاشتراك الأصلي لحساب تاريخ الاستحقاق)
   const getSubscriptionStatus = (subDateStr?: string) => {
     if (!subDateStr) return null;
     const subDate = new Date(subDateStr);
-    
-    // موعد التجديد = تاريخ الاشتراك + 30 يوماً
     const nextRenewal = new Date(subDate);
     nextRenewal.setDate(nextRenewal.getDate() + 30);
     
@@ -707,41 +736,61 @@ export default function Students() {
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      {/* شريط العنوان والفلتر التنفيذي للمدير */}
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-[#161a22] border border-[#232936] p-4 rounded-xl shadow-sm">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-200">
             {showTrash ? '🗑️ سلة محذوفات الطلاب' : 'سجلات الطلاب وإدارة الاشتراكات'}
           </h1>
           <p className="text-xs sm:text-sm text-gray-400 mt-1">
-            {showTrash ? 'الطلاب المحذوفين مؤقتاً (يمكن استرجاعهم)' : 'إدارة بيانات الطلاب، الحالات، والمعلمين'}
+            {showTrash ? 'الطلاب المحذوفين مؤقتاً (يمكن استرجاعهم)' : `إدارة بيانات الطلاب (${filteredStudents.length} طالب معروض)`}
           </p>
         </div>
-        <div className="flex gap-2">
-          {!showTrash && (
-            <button
-              onClick={() => setIsAddFormOpen(!isAddFormOpen)}
-              className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/50 hover:bg-[#C5A059] hover:text-[#12151c] flex items-center gap-2"
-            >
-              <span>{isAddFormOpen ? '➖ إغلاق النموذج' : '➕ إضافة طالب جديد'}</span>
-            </button>
+
+        <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+          {isMaster && (
+            <div className="flex items-center gap-2 bg-[#0d1015] border border-[#232936] px-3 py-1.5 rounded-lg">
+              <span className="text-xs font-bold text-[#C5A059]">عرض بيانات المشرف:</span>
+              <select
+                value={selectedSupFilter}
+                onChange={(e) => setSelectedSupFilter(e.target.value)}
+                className="bg-[#0d1015] text-white text-xs font-bold outline-none cursor-pointer border border-[#232936] rounded px-2 py-1"
+              >
+                <option value="all" className="bg-[#161a22] text-white">كل المشرفين (رؤية شاملة)</option>
+                {supervisorsList.map(sup => (
+                  <option key={sup.id} value={sup.id} className="bg-[#161a22] text-white">{sup.full_name}</option>
+                ))}
+              </select>
+            </div>
           )}
-          {!showTrash && (
-            <button onClick={handleExportCSV} className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-emerald-600/20 text-emerald-400 border border-emerald-600/50 hover:bg-emerald-600 hover:text-white flex items-center gap-2">
-              <span>📊 تصدير Excel</span>
+
+          <div className="flex gap-2">
+            {!showTrash && !isMaster && (
+              <button
+                onClick={() => setIsAddFormOpen(!isAddFormOpen)}
+                className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/50 hover:bg-[#C5A059] hover:text-[#12151c] flex items-center gap-2"
+              >
+                <span>{isAddFormOpen ? '➖ إغلاق النموذج' : '➕ إضافة طالب جديد'}</span>
+              </button>
+            )}
+            {!showTrash && (
+              <button onClick={handleExportCSV} className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-emerald-600/20 text-emerald-400 border border-emerald-600/50 hover:bg-emerald-600 hover:text-white flex items-center gap-2">
+                <span>📊 تصدير Excel</span>
+              </button>
+            )}
+            {showTrash && students.length > 0 && (
+              <button onClick={handleEmptyTrash} disabled={bulkLoading} className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2">
+                <span>🧨 تنظيف السلة</span>
+              </button>
+            )}
+            <button onClick={() => setShowTrash(!showTrash)} className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${showTrash ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'}`}>
+              <span>{showTrash ? '🎓 عرض الطلاب النشطين' : '🗑️ سلة المحذوفات'}</span>
             </button>
-          )}
-          {showTrash && students.length > 0 && (
-            <button onClick={handleEmptyTrash} disabled={bulkLoading} className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2">
-              <span>🧨 تنظيف السلة</span>
-            </button>
-          )}
-          <button onClick={() => setShowTrash(!showTrash)} className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${showTrash ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'}`}>
-            <span>{showTrash ? '🎓 عرض الطلاب النشطين' : '🗑️ سلة المحذوفات'}</span>
-          </button>
+          </div>
         </div>
       </div>
       
-      {!showTrash && isAddFormOpen && (
+      {!showTrash && isAddFormOpen && !isMaster && (
         <div className="animate-in fade-in slide-in-from-top-4 duration-300">
           <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg mb-6">
             <h2 className="text-base sm:text-lg font-bold text-white mb-4 flex items-center gap-2">
@@ -967,7 +1016,6 @@ export default function Students() {
                               <option value="unpaid">متأخر 🔴</option>
                             </select>
                             
-                            {/* خوارزمية التجديد تظهر هنا */}
                             {subStatus && (
                               <div className={`text-[9px] font-bold ${subStatus.color} mt-0.5 border px-2 py-0.5 rounded-md`}>
                                 {subStatus.label} <span className="opacity-80 block text-[8px]">{subStatus.days}</span>
