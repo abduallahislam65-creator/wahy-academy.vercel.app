@@ -28,8 +28,11 @@ export default function Teachers() {
     )
   );
 
-  const [teachers, setTeachers] = useState<any[]>([]);
+  const [rawTeachers, setRawTeachers] = useState<any[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string>('');
+  const [isMaster, setIsMaster] = useState(false);
+  const [supervisorsList, setSupervisorsList] = useState<any[]>([]);
+  const [selectedSupFilter, setSelectedSupFilter] = useState<string>('all');
   const [showTrash, setShowTrash] = useState(false);
   
   const [searchQuery, setSearchQuery] = useState('');
@@ -83,24 +86,46 @@ export default function Teachers() {
   useEffect(() => {
     setCurrentPage(1);
     setSelectedTeachers([]);
-  }, [searchQuery, filterStatus, showTrash]);
+  }, [searchQuery, filterStatus, showTrash, selectedSupFilter]);
 
   const fetchInitialData = async () => {
     const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      setCurrentUserId(user.id);
+    if (!user) return;
+
+    setCurrentUserId(user.id);
+    const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', user.id).single();
+    const masterStatus = profile?.role === 'master' || profile?.role === 'admin';
+    setIsMaster(masterStatus);
+
+    if (masterStatus) {
+      const { data: sups } = await supabase.from('profiles').select('id, full_name').in('role', ['supervisor', 'master', 'admin']);
+      if (sups) setSupervisorsList(sups);
     }
-    fetchTeachers();
+
+    await fetchTeachersData(user.id, masterStatus);
   };
 
-  const fetchTeachers = async () => {
-    const { data } = await supabase
+  const fetchTeachersData = async (userId: string, masterStatus: boolean) => {
+    let teachersQuery = supabase
       .from('teachers')
-      .select('*')
+      .select('*, supervisor_id')
       .eq('is_deleted', showTrash)
       .order('created_at', { ascending: false });
-    if (data) setTeachers(data);
+
+    if (!masterStatus) {
+      teachersQuery = teachersQuery.eq('supervisor_id', userId);
+    }
+
+    const { data } = await teachersQuery;
+    if (data) setRawTeachers(data);
   };
+
+  const teachers = useMemo(() => {
+    if (isMaster && selectedSupFilter !== 'all') {
+      return rawTeachers.filter(t => t.supervisor_id === selectedSupFilter);
+    }
+    return rawTeachers;
+  }, [rawTeachers, isMaster, selectedSupFilter]);
 
   const filteredTeachers = useMemo(() => {
     let filtered = teachers;
@@ -145,7 +170,7 @@ export default function Teachers() {
     if (!error) {
       showToast(`تم تحديث حالة ${selectedTeachers.length} معلم بنجاح!`, 'success');
       setSelectedTeachers([]);
-      fetchTeachers();
+      fetchTeachersData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء التحديث الجماعي.', 'error');
     }
@@ -164,7 +189,7 @@ export default function Teachers() {
     if (!error) {
       showToast(`تم ${actionText} ${selectedTeachers.length} معلم بنجاح!`, 'success');
       setSelectedTeachers([]);
-      fetchTeachers();
+      fetchTeachersData(currentUserId, isMaster);
     } else {
       showToast(`حدث خطأ أثناء الإجراء الجماعي.`, 'error');
     }
@@ -217,8 +242,8 @@ export default function Teachers() {
       showToast('تمت إضافة المعلم والبيانات المالية بنجاح!', 'success');
       setFullName(''); setGender('male'); setSubjects(''); setZoomLink(''); setWhatsappLink(''); 
       setHourlyRate(''); setCashNumber(''); setTimesheetLink(''); setCurrency('EGP');
-      setIsAddFormOpen(false); // Close form on success
-      fetchTeachers();
+      setIsAddFormOpen(false);
+      fetchTeachersData(currentUserId, isMaster);
     }
     setLoading(false);
   };
@@ -282,7 +307,7 @@ export default function Teachers() {
     } else {
       showToast('تم تحديث بيانات المعلم بنجاح!', 'success');
       setEditingTeacher(null);
-      fetchTeachers();
+      fetchTeachersData(currentUserId, isMaster);
     }
     setEditLoading(false);
   };
@@ -298,7 +323,7 @@ export default function Teachers() {
 
     if (!error) {
       showToast(`تم ${actionText} بنجاح`, 'success');
-      fetchTeachers();
+      fetchTeachersData(currentUserId, isMaster);
     } else {
       showToast(`حدث خطأ أثناء الإجراء`, 'error');
     }
@@ -308,7 +333,7 @@ export default function Teachers() {
     const { error } = await supabase.from('teachers').update({ is_active: !currentStatus }).eq('id', teacherId);
     if (!error) {
       showToast(`تم ${!currentStatus ? 'تفعيل' : 'تجميد'} المعلم بنجاح.`, 'success');
-      fetchTeachers();
+      fetchTeachersData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء تحديث الحالة.', 'error');
     }
@@ -321,7 +346,7 @@ export default function Teachers() {
     
     if (!error) {
       showToast('تم الحذف النهائي بنجاح 🧹', 'success');
-      fetchTeachers();
+      fetchTeachersData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء الحذف النهائي.', 'error');
     }
@@ -336,7 +361,7 @@ export default function Teachers() {
     
     if (!error) {
       showToast('تم تنظيف السلة بالكامل! 🧹', 'success');
-      fetchTeachers();
+      fetchTeachersData(currentUserId, isMaster);
       setSelectedTeachers([]);
     } else {
       showToast('حدث خطأ أثناء تنظيف السلة.', 'error');
@@ -381,47 +406,67 @@ export default function Teachers() {
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      {/* شريط العنوان والفلتر التنفيذي للمدير */}
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-[#161a22] border border-[#232936] p-4 rounded-xl shadow-sm">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-200">
             {showTrash ? '🗑️ سلة محذوفات المعلمين' : 'سجل المعلمين وإدارة الروابط'}
           </h1>
           <p className="text-xs sm:text-sm text-gray-400 mt-1">
-            {showTrash ? 'يمكنك استعادة أي معلم تم حذفه مسبقاً' : 'إدارة بيانات المعلمين، الروابط الدائمة، والماليات'}
+            {showTrash ? 'يمكنك استعادة أي معلم تم حذفه مسبقاً' : `إدارة بيانات المعلمين (${filteredTeachers.length} معلم معروض)`}
           </p>
         </div>
-        <div className="flex gap-2">
-          {!showTrash && (
-            <button
-              onClick={() => setIsAddFormOpen(!isAddFormOpen)}
-              className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/50 hover:bg-[#C5A059] hover:text-[#12151c] flex items-center gap-2"
-            >
-              <span>{isAddFormOpen ? '➖ إغلاق النموذج' : '➕ إضافة معلم جديد'}</span>
-            </button>
+
+        <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+          {isMaster && (
+            <div className="flex items-center gap-2 bg-[#0d1015] border border-[#232936] px-3 py-1.5 rounded-lg">
+              <span className="text-xs font-bold text-[#C5A059]">عرض بيانات المشرف:</span>
+              <select
+                value={selectedSupFilter}
+                onChange={(e) => setSelectedSupFilter(e.target.value)}
+                className="bg-[#0d1015] text-white text-xs font-bold outline-none cursor-pointer border border-[#232936] rounded px-2 py-1"
+              >
+                <option value="all" className="bg-[#161a22] text-white">كل المشرفين (رؤية شاملة)</option>
+                {supervisorsList.map(sup => (
+                  <option key={sup.id} value={sup.id} className="bg-[#161a22] text-white">{sup.full_name}</option>
+                ))}
+              </select>
+            </div>
           )}
-          {showTrash && teachers.length > 0 && (
+
+          <div className="flex gap-2">
+            {!showTrash && !isMaster && (
+              <button
+                onClick={() => setIsAddFormOpen(!isAddFormOpen)}
+                className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/50 hover:bg-[#C5A059] hover:text-[#12151c] flex items-center gap-2"
+              >
+                <span>{isAddFormOpen ? '➖ إغلاق النموذج' : '➕ إضافة معلم جديد'}</span>
+              </button>
+            )}
+            {showTrash && teachers.length > 0 && (
+              <button
+                onClick={handleEmptyTrash}
+                disabled={bulkLoading}
+                className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2"
+              >
+                <span>🧨 تنظيف السلة</span>
+              </button>
+            )}
             <button
-              onClick={handleEmptyTrash}
-              disabled={bulkLoading}
-              className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2"
+              onClick={() => setShowTrash(!showTrash)}
+              className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${
+                showTrash 
+                  ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' 
+                  : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'
+              }`}
             >
-              <span>🧨 تنظيف السلة</span>
+              <span>{showTrash ? '📋 عرض المعلمين النشطين' : '🗑️ سلة المحذوفات'}</span>
             </button>
-          )}
-          <button
-            onClick={() => setShowTrash(!showTrash)}
-            className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${
-              showTrash 
-                ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' 
-                : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'
-            }`}
-          >
-            <span>{showTrash ? '📋 عرض المعلمين النشطين' : '🗑️ سلة المحذوفات'}</span>
-          </button>
+          </div>
         </div>
       </div>
       
-      {!showTrash && isAddFormOpen && (
+      {!showTrash && isAddFormOpen && !isMaster && (
         <div className="animate-in fade-in slide-in-from-top-4 duration-300">
           <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg mb-6">
             <h2 className="text-base sm:text-lg font-bold text-[#C5A059] mb-4 flex items-center gap-2">
