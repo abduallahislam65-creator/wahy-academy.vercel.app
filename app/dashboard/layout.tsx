@@ -1,15 +1,10 @@
-// المسار: app/dashboard/layout.tsx
 "use client";
 
-import { useEffect, useState } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { useEffect, useState, useMemo } from 'react';
+import { createBrowserClient } from '@supabase/ssr';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-);
+import OneSignalInit from '@/components/OneSignalInit';
 
 const MenuIcon = () => (
   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
@@ -22,19 +17,49 @@ const BellIcon = () => (
 );
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const [supabase] = useState(() => createBrowserClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+  ));
+
   const router = useRouter();
   const pathname = usePathname();
   const [currentUser, setCurrentUser] = useState<string>('جاري التحميل...');
+  const [currentUserId, setCurrentUserId] = useState<string>('');
   const [isMaster, setIsMaster] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  
-  const [todayTrials, setTodayTrials] = useState<any[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
+  // States للإشعارات المركزية
+  const [todayTrials, setTodayTrials] = useState<any[]>([]);
+  const [overdueTrials, setOverdueTrials] = useState<any[]>([]);
+  const [dueSubscriptions, setDueSubscriptions] = useState<any[]>([]);
+  const [conflicts, setConflicts] = useState<string[]>([]);
+  
+  // State للإشعارات المتجاهلة (المقروءة/المحذوفة محلياً)
+  const [dismissedAlerts, setDismissedAlerts] = useState<string[]>([]);
+
   useEffect(() => {
-    checkUser();
+    checkUser().then((userObj) => {
+      if (userObj) {
+        // تحميل الإشعارات المخفية الخاصة بهذا المستخدم من الذاكرة المحلية
+        const savedDismissed = JSON.parse(localStorage.getItem(`dismissed_alerts_${userObj.id}`) || '[]');
+        setDismissedAlerts(savedDismissed);
+        fetchNotifications(userObj.id, userObj.isMaster);
+      }
+    });
     requestNotificationPermission();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    const interval = setInterval(() => {
+      fetchNotifications(currentUserId, isMaster);
+    }, 60 * 1000);
+    return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUserId, isMaster]);
 
   const requestNotificationPermission = async () => {
     if ('Notification' in window && Notification.permission !== 'granted' && Notification.permission !== 'denied') {
@@ -42,16 +67,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   };
 
-  useEffect(() => {
-    fetchTodayAlerts();
-    const interval = setInterval(() => {
-      fetchTodayAlerts();
-    }, 60 * 1000);
-    return () => clearInterval(interval);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const checkUser = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      window.location.replace('/login');
+      return null;
+    }
+    const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', user.id).single();
+    const masterStatus = profile?.role === 'master' || profile?.role === 'admin';
+    
+    setIsMaster(masterStatus);
+    setCurrentUser(profile?.full_name || 'موظف');
+    setCurrentUserId(user.id);
+    return { id: user.id, isMaster: masterStatus };
+  };
 
-  // دالة ذكية تجلب تاريخ اليوم بتوقيت القاهرة حصراً لتجنب أخطاء المناطق الزمنية
   const getCairoDateStr = () => {
     const parts = new Intl.DateTimeFormat('en-US', {
       timeZone: 'Africa/Cairo',
@@ -63,7 +93,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return `${yyyy}-${mm}-${dd}`;
   };
 
-  // دالة ذكية تحسب الدقائق الحالية بتوقيت القاهرة حصراً
   const getCairoTimeMins = () => {
     const timeStr = new Intl.DateTimeFormat('en-US', {
       timeZone: 'Africa/Cairo',
@@ -74,20 +103,95 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return hourNormalized * 60 + cMin;
   };
 
-  const fetchTodayAlerts = async () => {
+  const fetchNotifications = async (userId: string, masterStatus: boolean) => {
     const todayStr = getCairoDateStr();
-
-    const { data } = await supabase
+    
+    let supervisorsMap: Record<string, string> = {};
+    if (masterStatus) {
+      const { data: profs } = await supabase.from('profiles').select('id, full_name');
+      if (profs) {
+        profs.forEach(p => { supervisorsMap[p.id] = p.full_name; });
+      }
+    }
+    
+    let trialsQuery = supabase
       .from('trials')
-      .select('id, student_name, local_time, teachers(full_name)')
-      .eq('trial_date', todayStr)
+      .select('id, student_name, trial_date, local_time, teacher_id, supervisor_id, status, teachers(full_name)')
       .eq('status', 'pending')
       .eq('is_deleted', false);
+    
+    if (!masterStatus) trialsQuery = trialsQuery.eq('supervisor_id', userId);
+    
+    const { data: trialsData } = await trialsQuery;
+
+    let studentsQuery = supabase
+      .from('students')
+      .select('id, student_name, subscription_date, created_at, supervisor_id, teachers(full_name)')
+      .eq('status', 'active')
+      .eq('is_deleted', false);
       
-    if (data) {
-      setTodayTrials(data);
-      checkAlarms(data);
+    if (!masterStatus) studentsQuery = studentsQuery.eq('supervisor_id', userId);
+
+    const { data: studentsData } = await studentsQuery;
+
+    let tToday: any[] = [];
+    let tOverdue: any[] = [];
+    let conflictNames: string[] = [];
+
+    if (trialsData) {
+      const enrichedTrials = trialsData.map(t => ({
+        ...t,
+        supervisorName: masterStatus ? (supervisorsMap[t.supervisor_id] || 'غير محدد') : ''
+      }));
+
+      tOverdue = enrichedTrials.filter(t => t.trial_date < todayStr);
+      tToday = enrichedTrials.filter(t => t.trial_date === todayStr);
+
+      const timeSlots: { [key: string]: number } = {};
+      tToday.forEach(t => {
+        const key = `${t.teacher_id}_${t.local_time || t.localTime}`;
+        if (t.local_time || t.localTime) {
+          timeSlots[key] = (timeSlots[key] || 0) + 1;
+          if (timeSlots[key] > 1 && t.teachers?.full_name && !conflictNames.includes(t.teachers.full_name)) {
+            conflictNames.push(t.teachers.full_name);
+          }
+        }
+      });
+      checkAlarms(tToday);
     }
+
+    let sDue: any[] = [];
+    if (studentsData) {
+      studentsData.forEach(student => {
+        const checkDate = student.subscription_date || student.created_at?.split('T')[0];
+        if (checkDate) {
+          const nextRenewal = new Date(checkDate);
+          nextRenewal.setDate(nextRenewal.getDate() + 30);
+          
+          const currentDate = new Date();
+          currentDate.setHours(0,0,0,0);
+          nextRenewal.setHours(0,0,0,0);
+          
+          const diffTime = nextRenewal.getTime() - currentDate.getTime();
+          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+          
+          if (diffDays <= 5) {
+            sDue.push({ 
+              ...student, 
+              diffDays, 
+              nextRenewalStr: nextRenewal.toLocaleDateString('en-GB'),
+              supervisorName: masterStatus ? (supervisorsMap[student.supervisor_id] || 'غير محدد') : ''
+            });
+          }
+        }
+      });
+      sDue.sort((a, b) => a.diffDays - b.diffDays);
+    }
+
+    setTodayTrials(tToday);
+    setOverdueTrials(tOverdue);
+    setConflicts(conflictNames);
+    setDueSubscriptions(sDue);
   };
 
   const checkAlarms = (trials: any[]) => {
@@ -102,10 +206,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       const [tHour, tMin] = trial.local_time.split(':').map(Number);
       const trialTotalMins = tHour * 60 + tMin;
-
       const diffMins = trialTotalMins - currentTotalMins;
 
-      // التنبيه يطلق قبل 15 دقيقة بالضبط
       if (diffMins > 0 && diffMins <= 15) {
         if ('Notification' in window && Notification.permission === 'granted') {
           new Notification('اقتراب موعد حصة تجريبية 🔔', {
@@ -124,6 +226,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   };
 
+  const handleDismissAlert = (alertId: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const newDismissed = [...dismissedAlerts, alertId];
+    setDismissedAlerts(newDismissed);
+    localStorage.setItem(`dismissed_alerts_${currentUserId}`, JSON.stringify(newDismissed));
+  };
+
   const formatToAMPM = (time24: string) => {
     if (!time24) return '';
     const [hourString, minute] = time24.split(':');
@@ -134,22 +244,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return `${hour}:${minute} ${ampm}`;
   };
 
-  const checkUser = async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) {
-      router.push('/');
-      return;
-    }
-    const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', session.user.id).single();
-    if (profile) {
-      setIsMaster(profile.role === 'master' || profile.role === 'admin');
-      setCurrentUser(profile.full_name || 'موظف');
-    }
-  };
-
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    router.push('/');
+    window.location.replace('/login');
   };
 
   const navLinks = [
@@ -159,8 +256,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { name: 'الحصص التجريبية', href: '/dashboard/trials', icon: '📝' },
     { name: 'الجدول والمراسلة', href: '/dashboard/schedule', icon: '🗓️' },
     { name: 'التحليلات والأداء', href: '/dashboard/analytics', icon: '📊' },
-    { name: 'الماليات والرواتب', href: '/dashboard/finances', icon: '💰' }, // 👈 السطر المُضاف
+    { name: 'الماليات والرواتب', href: '/dashboard/finances', icon: '💰' },
   ];
+
+  const visibleConflicts = conflicts.filter(c => !dismissedAlerts.includes(`conflict_${c}`));
+  const visibleOverdue = overdueTrials.filter(t => !dismissedAlerts.includes(`overdue_${t.id}`));
+  const visibleSubs = dueSubscriptions.filter(s => !dismissedAlerts.includes(`sub_${s.id}`));
+  const visibleToday = todayTrials.filter(t => !dismissedAlerts.includes(`today_${t.id}`));
+
+  const totalImportantAlerts = visibleOverdue.length + visibleConflicts.length + visibleSubs.length;
 
   return (
     <>
@@ -171,7 +275,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         ::-webkit-scrollbar-track { background: #12151c; }
         ::-webkit-scrollbar-thumb { background: #232936; border-radius: 3px; }
         ::-webkit-scrollbar-thumb:hover { background: #C5A059; }
+        @keyframes alert-pulse { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,0.4); } 70% { box-shadow: 0 0 0 6px rgba(239,68,68,0); } 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); } }
+        .badge-pulse { animation: alert-pulse 2s infinite; }
       `}} />
+
+      {/* تفعيل خدمة إشعارات OneSignal في الخلفية */}
+      <OneSignalInit userId={currentUserId || undefined} />
 
       <div className="min-h-screen bg-[#12151c] font-cairo text-white flex overflow-hidden" dir="rtl">
         
@@ -179,7 +288,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <div>
             <div className="p-6 border-b border-[#232936] flex items-center gap-3">
               <img src="/Logo.png" alt="Wahy" className="w-10 h-10 object-contain" />
-              <h2 className="text-xl font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">أكاديمية وحي</h2>
+              <h2 className="text-xl font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">Wahy Academy</h2>
             </div>
             <nav className="p-4 space-y-2">
               {navLinks.map((link) => {
@@ -224,9 +333,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   className={`relative p-2 transition-colors rounded-full border shadow-sm ${isNotificationsOpen ? 'bg-[#232936] text-white border-[#C5A059]/50' : 'bg-[#1b212b] text-gray-400 hover:text-white border-[#232936]'}`}
                 >
                   <BellIcon />
-                  {todayTrials.length > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-red-500 text-white text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-[#161a22] px-1">
-                      {todayTrials.length}
+                  {totalImportantAlerts > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-red-500 text-white text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-[#161a22] px-1 badge-pulse">
+                      {totalImportantAlerts}
+                    </span>
+                  )}
+                  {totalImportantAlerts === 0 && visibleToday.length > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-blue-500 text-white text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-[#161a22] px-1">
+                      {visibleToday.length}
                     </span>
                   )}
                 </button>
@@ -234,29 +348,83 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 {isNotificationsOpen && (
                   <>
                     <div className="fixed inset-0 z-40" onClick={() => setIsNotificationsOpen(false)}></div>
-                    <div className="absolute top-full left-0 mt-3 w-72 bg-[#1b212b] border border-[#232936] rounded-xl shadow-[0_10px_40px_rgba(0,0,0,0.5)] z-50 overflow-hidden animate-in fade-in slide-in-from-top-4">
+                    <div className="absolute top-full left-0 mt-3 w-80 sm:w-96 bg-[#1b212b] border border-[#232936] rounded-xl shadow-[0_10px_40px_rgba(0,0,0,0.5)] z-50 overflow-hidden animate-in fade-in slide-in-from-top-4">
+                      
                       <div className="p-3 border-b border-[#232936] bg-[#161a22] flex justify-between items-center">
-                        <h3 className="font-bold text-sm text-gray-200">مهام اليوم ⚡</h3>
-                        <span className="text-xs bg-[#232936] px-2 py-1 rounded text-gray-400">{todayTrials.length} ترايل</span>
+                        <h3 className="font-bold text-sm text-gray-200">الإشعارات والتنبيهات 🔔</h3>
+                        <span className={`text-[10px] px-2 py-1 rounded font-bold border ${totalImportantAlerts > 0 ? 'bg-red-500/20 text-red-400 border-red-500/30' : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'}`}>
+                          {totalImportantAlerts} مهام حرجة
+                        </span>
                       </div>
-                      <div className="max-h-80 overflow-y-auto">
-                        {todayTrials.length > 0 ? (
-                          todayTrials.map((trial) => (
-                            <Link key={trial.id} href="/dashboard/trials" onClick={() => setIsNotificationsOpen(false)} className="block p-3 border-b border-[#232936] hover:bg-[#232936]/50 transition-colors">
-                              <div className="flex items-center gap-2 mb-1">
-                                <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse"></span>
-                                <span className="text-sm font-bold text-white truncate">{trial.student_name}</span>
+                      
+                      <div className="max-h-[70vh] overflow-y-auto p-2 space-y-2">
+                        {visibleConflicts.map(c => (
+                          <div key={`conflict_${c}`} className="bg-red-900/10 border border-red-900/30 p-3 rounded-lg flex justify-between items-start hover:border-red-500/50 transition-colors group">
+                            <div>
+                              <h4 className="text-red-400 font-bold text-xs mb-1 flex items-center gap-1"><span>⚠️</span> تضارب مواعيد!</h4>
+                              <p className="text-[11px] text-gray-300 mb-2">المعلم <span className="font-bold">{c}</span> لديه أكثر من حصة في نفس الوقت.</p>
+                              <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] text-red-300 hover:text-red-100 underline">الذهاب للجدول للحل ➔</Link>
+                            </div>
+                            <button onClick={(e) => handleDismissAlert(`conflict_${c}`, e)} className="text-gray-500 hover:text-red-400 p-1 rounded bg-[#161a22] opacity-50 group-hover:opacity-100 transition-all" title="إخفاء من الإشعارات">✖</button>
+                          </div>
+                        ))}
+
+                        {visibleOverdue.map(t => (
+                          <div key={`overdue_${t.id}`} className="bg-orange-900/10 border border-orange-900/30 p-3 rounded-lg flex justify-between items-start hover:border-orange-500/50 transition-colors group">
+                            <div className="flex-1 pr-2">
+                              <h4 className="text-orange-400 font-bold text-xs mb-1 flex items-center gap-1"><span>🚨</span> ترايل فائت: {t.student_name}</h4>
+                              <p className="text-[10px] text-gray-400 mb-1">المعلم: {t.teachers?.full_name || 'غير محدد'}</p>
+                              {isMaster && <p className="text-[10px] text-[#C5A059] mb-2 font-bold bg-[#C5A059]/10 px-2 py-0.5 rounded inline-block">المشرف: {t.supervisorName}</p>}
+                              <div className="mt-1">
+                                <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] text-orange-300 hover:text-orange-100 underline">إغلاق الترايل ➔</Link>
                               </div>
-                              <div className="text-xs text-gray-400 mr-4">
-                                المعلم: <span className="text-[#C5A059]">{trial.teachers?.full_name || 'غير محدد'}</span>
-                                <br/>
-                                الموعد: {formatToAMPM(trial.local_time)}
+                            </div>
+                            <button onClick={(e) => handleDismissAlert(`overdue_${t.id}`, e)} className="text-gray-500 hover:text-orange-400 p-1 rounded bg-[#161a22] opacity-50 group-hover:opacity-100 transition-all" title="إخفاء من الإشعارات">✖</button>
+                          </div>
+                        ))}
+
+                        {visibleSubs.map(s => (
+                          <div key={`sub_${s.id}`} className="bg-[#C5A059]/5 border border-[#C5A059]/20 p-3 rounded-lg flex justify-between items-start hover:border-[#C5A059]/50 transition-colors group">
+                            <div className="flex-1 pr-2">
+                              <h4 className="text-[#C5A059] font-bold text-xs mb-1 flex items-center gap-1"><span>💰</span> اشتراك: {s.student_name}</h4>
+                              <p className="text-[10px] text-gray-400 mb-1">
+                                <span className={`font-bold ${s.diffDays < 0 ? 'text-red-400' : 'text-orange-400'}`}>
+                                  {s.diffDays < 0 ? `متأخر ${Math.abs(s.diffDays)} يوم` : `يستحق خلال ${s.diffDays} أيام`}
+                                </span>
+                              </p>
+                              {isMaster && <p className="text-[10px] text-emerald-400 mb-2 font-bold bg-emerald-900/20 px-2 py-0.5 rounded inline-block">المشرف: {s.supervisorName}</p>}
+                              <div className="mt-1">
+                                <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] text-[#C5A059] hover:text-white underline">الذهاب للرادار ➔</Link>
                               </div>
-                            </Link>
-                          ))
-                        ) : (
-                          <div className="p-6 text-center text-sm text-gray-500 font-bold">
-                            لا توجد ترايلات معلقة اليوم 🎉
+                            </div>
+                            <button onClick={(e) => handleDismissAlert(`sub_${s.id}`, e)} className="text-gray-500 hover:text-[#C5A059] p-1 rounded bg-[#161a22] opacity-50 group-hover:opacity-100 transition-all" title="إخفاء من الإشعارات">✖</button>
+                          </div>
+                        ))}
+
+                        {visibleToday.length > 0 && (
+                          <div className="bg-[#232936]/30 border border-[#232936] p-2 rounded-lg mt-2">
+                            <h4 className="text-blue-400 font-bold text-xs mb-2 flex items-center gap-1 px-1"><span>⚡</span> حصص اليوم ({visibleToday.length})</h4>
+                            <div className="space-y-1.5">
+                              {visibleToday.map(t => (
+                                <div key={`today_${t.id}`} className="bg-[#161a22] p-2 rounded border border-[#232936] hover:border-blue-500/50 transition-colors flex justify-between items-center group">
+                                  <Link href="/dashboard/trials" onClick={() => setIsNotificationsOpen(false)} className="flex-1 block">
+                                    <div className="flex justify-between items-center mb-1">
+                                      <span className="text-[11px] font-bold text-white truncate max-w-[120px]">{t.student_name}</span>
+                                      <span className="text-[10px] text-[#C5A059]">{formatToAMPM(t.local_time)}</span>
+                                    </div>
+                                    <div className="text-[9px] text-gray-400">مع: {t.teachers?.full_name || 'غير محدد'}</div>
+                                  </Link>
+                                  <button onClick={(e) => handleDismissAlert(`today_${t.id}`, e)} className="text-gray-500 hover:text-blue-400 p-1 ml-1 rounded hover:bg-[#1b212b] opacity-0 group-hover:opacity-100 transition-all">✖</button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {totalImportantAlerts === 0 && visibleToday.length === 0 && (
+                          <div className="p-8 text-center text-gray-500 font-bold flex flex-col items-center gap-2">
+                            <span className="text-4xl mb-2">🎉</span>
+                            الرادار نظيف تماماً! <br/> لا توجد مهام أو إشعارات معلقة.
                           </div>
                         )}
                       </div>
@@ -279,7 +447,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <div className="p-5 border-b border-[#232936] flex justify-between items-center bg-[#0d1015]">
               <div className="flex items-center gap-2">
                 <img src="/Logo.png" alt="Wahy" className="w-8 h-8 object-contain" />
-                <h2 className="text-lg font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">أكاديمية وحي</h2>
+                <h2 className="text-lg font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">Wahy Academy</h2>
               </div>
               <button onClick={() => setIsMobileMenuOpen(false)} className="text-gray-400 hover:text-white bg-[#1b212b] p-1.5 rounded-lg border border-[#232936] transition-colors">
                 <CloseIcon />

@@ -28,32 +28,8 @@ export async function middleware(request: NextRequest) {
     }
   );
 
-  // استخدام getUser ضروري للتحقق الحقيقي وتجديد الجلسة في الكوكيز
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  const pathname = request.nextUrl.pathname;
-
-  // 1. إذا كان غير مسجل وحاول دخول لوحة القيادة، توجيهه لصفحة الدخول
-  if (pathname.startsWith('/dashboard') && !user) {
-    const url = request.nextUrl.clone();
-    url.pathname = '/login'; // أو '/' حسب مسار صفحة الدخول لديك
-    return NextResponse.redirect(url);
-  }
-
-  // 2. إذا كان مسجلاً وحاول فتح صفحة الدخول، توجيهه للوحة القيادة مع تمرير الكوكيز
-  if ((pathname === '/' || pathname === '/login') && user) {
-    const url = request.nextUrl.clone();
-    url.pathname = '/dashboard';
-    const redirectResponse = NextResponse.redirect(url);
-    
-    // نسخ الكوكيز لضمان عدم ضياع الجلسة أثناء التوجيه
-    supabaseResponse.cookies.getAll().forEach((cookie) => {
-      redirectResponse.cookies.set(cookie.name, cookie.value, cookie);
-    });
-    return redirectResponse;
-  }
+  // تحديث الجلسة بصمت في الخلفية دون أي شروط توجيه (No Redirects)
+  await supabase.auth.getUser();
 
   return supabaseResponse;
 }

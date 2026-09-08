@@ -1,16 +1,9 @@
-// المسار: app/dashboard/students/page.tsx
 "use client";
 
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { createBrowserClient } from '@supabase/ssr';
 import { z } from 'zod';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-);
-
-// درع الحماية
 const studentSchema = z.object({
   fullName: z.string()
     .min(3, { message: 'اسم الطالب يجب أن يكون 3 حروف على الأقل' })
@@ -32,10 +25,20 @@ const studentSchema = z.object({
 });
 
 export default function Students() {
-  const [students, setStudents] = useState<any[]>([]);
+  const [supabase] = useState(() =>
+    createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    )
+  );
+
+  const [rawStudents, setRawStudents] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<string>('مجهول');
   const [currentUserId, setCurrentUserId] = useState<string>('');
+  const [isMaster, setIsMaster] = useState(false);
+  const [supervisorsList, setSupervisorsList] = useState<any[]>([]);
+  const [selectedSupFilter, setSelectedSupFilter] = useState<string>('all');
   const [showTrash, setShowTrash] = useState(false);
   
   const [searchQuery, setSearchQuery] = useState('');
@@ -48,6 +51,10 @@ export default function Students() {
 
   const [selectedStudents, setSelectedStudents] = useState<string[]>([]);
   const [bulkLoading, setBulkLoading] = useState(false);
+
+  // UI States
+  const [isAddFormOpen, setIsAddFormOpen] = useState(false);
+  const [isTableOpen, setIsTableOpen] = useState(true);
 
   const [fullName, setFullName] = useState('');
   const [age, setAge] = useState('');
@@ -66,6 +73,8 @@ export default function Students() {
   const [teacherSearch, setTeacherSearch] = useState('');
   const [isTeacherDropdownOpen, setIsTeacherDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+
+  const [activeTeacherStats, setActiveTeacherStats] = useState<{students: number, hours: number, trials: number} | null>(null);
 
   const [editingStudent, setEditingStudent] = useState<any | null>(null);
   const [editFullName, setEditFullName] = useState('');
@@ -125,37 +134,102 @@ export default function Students() {
   useEffect(() => {
     setCurrentPage(1);
     setSelectedStudents([]);
-  }, [searchQuery, filterStatus, filterTeacher, filterBilling, showTrash]);
+  }, [searchQuery, filterStatus, filterTeacher, filterBilling, showTrash, selectedSupFilter]);
 
   useEffect(() => {
     if (teacherId && teachers.length > 0) {
       const selected = teachers.find(t => t.id === teacherId);
-      if (selected) setTeacherSearch(selected.full_name);
+      if (selected) {
+        setTeacherSearch(selected.full_name);
+        fetchTeacherStats(teacherId);
+      }
+    } else {
+      setActiveTeacherStats(null);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [teacherId, teachers]);
+
+  const fetchTeacherStats = async (tid: string) => {
+    const { data: teacherStudents } = await supabase
+      .from('students')
+      .select('sessions_count, session_duration')
+      .eq('teacher_id', tid)
+      .eq('status', 'active')
+      .eq('is_deleted', false);
+
+    let totalHours = 0;
+    let studentsCount = 0;
+    
+    if (teacherStudents) {
+      studentsCount = teacherStudents.length;
+      totalHours = teacherStudents.reduce((acc, curr) => acc + ((curr.sessions_count || 0) * (curr.session_duration || 0)) / 60, 0);
+    }
+
+    const { count: trialsCount } = await supabase
+      .from('trials')
+      .select('*', { count: 'exact', head: true })
+      .eq('teacher_id', tid)
+      .eq('status', 'pending')
+      .eq('is_deleted', false);
+
+    setActiveTeacherStats({
+      students: studentsCount,
+      hours: Number(totalHours.toFixed(1)),
+      trials: trialsCount || 0
+    });
+  };
 
   const fetchInitialData = async () => {
     const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      setCurrentUserId(user.id);
-      const { data: profile } = await supabase.from('profiles').select('full_name').eq('id', user.id).single();
-      if (profile) setCurrentUser(profile.full_name || 'موظف');
-    }
-    
-    const { data: tData } = await supabase.from('teachers').select('id, full_name, gender').eq('is_active', true).eq('is_deleted', false);
-    if (tData) setTeachers(tData);
+    if (!user) return;
 
-    fetchStudents();
+    setCurrentUserId(user.id);
+    const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', user.id).single();
+    const masterStatus = profile?.role === 'master' || profile?.role === 'admin';
+    setIsMaster(masterStatus);
+    setCurrentUser(profile?.full_name || 'موظف');
+
+    if (masterStatus) {
+      const { data: sups } = await supabase.from('profiles').select('id, full_name').in('role', ['supervisor', 'master', 'admin']);
+      if (sups) setSupervisorsList(sups);
+    }
+
+    await fetchStudentsData(user.id, masterStatus);
   };
 
-  const fetchStudents = async () => {
-    const { data } = await supabase
+  const fetchStudentsData = async (userId: string, masterStatus: boolean) => {
+    let studentsQuery = supabase
       .from('students')
-      .select('*, teachers(full_name, gender)')
+      .select('*, teachers(full_name, gender), supervisor_id')
       .eq('is_deleted', showTrash)
       .order('created_at', { ascending: false });
-    if (data) setStudents(data);
+
+    if (!masterStatus) {
+      studentsQuery = studentsQuery.eq('supervisor_id', userId);
+    }
+
+    let teachersQuery = supabase
+      .from('teachers')
+      .select('id, full_name, gender, supervisor_id')
+      .eq('is_active', true)
+      .eq('is_deleted', false);
+
+    if (!masterStatus) {
+      teachersQuery = teachersQuery.eq('supervisor_id', userId);
+    }
+
+    const [sRes, tRes] = await Promise.all([studentsQuery, teachersQuery]);
+
+    if (sRes.data) setRawStudents(sRes.data);
+    if (tRes.data) setTeachers(tRes.data);
   };
+
+  const students = useMemo(() => {
+    if (isMaster && selectedSupFilter !== 'all') {
+      return rawStudents.filter(s => s.supervisor_id === selectedSupFilter);
+    }
+    return rawStudents;
+  }, [rawStudents, isMaster, selectedSupFilter]);
 
   const filteredStudents = useMemo(() => {
     let filtered = students;
@@ -209,7 +283,7 @@ export default function Students() {
     if (!error) {
       showToast(`تم تحديث حالة ${selectedStudents.length} طالب بنجاح!`, 'success');
       setSelectedStudents([]);
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء التحديث الجماعي.', 'error');
     }
@@ -228,7 +302,7 @@ export default function Students() {
     if (!error) {
       showToast(`تم ${actionText} ${selectedStudents.length} طالب بنجاح!`, 'success');
       setSelectedStudents([]);
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast(`حدث خطأ أثناء الإجراء الجماعي.`, 'error');
     }
@@ -261,7 +335,7 @@ export default function Students() {
     const validatedData = validation.data;
 
     const { error } = await supabase.from('students').insert([{
-      supervisor_id: currentUserId,
+      supervisor_id: currentUserId || null,
       student_name: validatedData.fullName,
       family_name: validatedData.fullName,
       age: validatedData.age || '', 
@@ -283,7 +357,8 @@ export default function Students() {
       showToast('تم تسجيل الطالب بنجاح! 🎉', 'success');
       setFullName(''); setAge(''); setSubjects(''); setTeacherId(''); setTeacherSearch(''); setFamilyGroupLink('');
       setSessionsCount(''); setHourlyRate(''); setSubscriptionDate(new Date().toISOString().split('T')[0]);
-      fetchStudents();
+      setIsAddFormOpen(false);
+      fetchStudentsData(currentUserId, isMaster);
     }
     setLoading(false);
   };
@@ -309,7 +384,7 @@ export default function Students() {
 
     if (!error) {
       showToast('تم تحديث حالة الطالب بنجاح.', 'success');
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء التحديث.', 'error');
     }
@@ -330,7 +405,7 @@ export default function Students() {
     if (!error) {
       showToast('تم تسجيل التوقف المؤقت بنجاح ⏸️', 'success');
       setPausingStudent(null);
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء تسجيل التوقف.', 'error');
     }
@@ -341,7 +416,7 @@ export default function Students() {
     const { error } = await supabase.from('students').update({ billing_status: newBilling }).eq('id', studentId);
     if (!error) {
       showToast('تم تحديث حالة الفاتورة.', 'success');
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ.', 'error');
     }
@@ -414,7 +489,7 @@ export default function Students() {
     if (!error) {
       showToast('تم تحديث بيانات الطالب بنجاح!', 'success');
       setEditingStudent(null);
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء تحديث البيانات', 'error');
     }
@@ -432,7 +507,7 @@ export default function Students() {
 
     if (!error) {
       showToast(`تم ${actionText} بنجاح`, 'success');
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast(`حدث خطأ أثناء الإجراء`, 'error');
     }
@@ -445,7 +520,7 @@ export default function Students() {
     
     if (!error) {
       showToast('تم الحذف النهائي بنجاح 🧹', 'success');
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء الحذف النهائي.', 'error');
     }
@@ -460,7 +535,7 @@ export default function Students() {
     
     if (!error) {
       showToast('تم تنظيف السلة بالكامل! 🧹', 'success');
-      fetchStudents();
+      fetchStudentsData(currentUserId, isMaster);
       setSelectedStudents([]);
     } else {
       showToast('حدث خطأ أثناء تنظيف السلة.', 'error');
@@ -519,7 +594,6 @@ export default function Students() {
     showToast('تم تصدير ملف الإكسل بنجاح! 📊', 'success');
   };
 
-  // تم التعديل هنا: حفظ الفاتورة في جدول student_invoices قبل إخراج الـ PDF
   const generatePDF = async () => {
     if (!invoiceStudent) return;
     setIsSavingInvoice(true);
@@ -615,6 +689,24 @@ export default function Students() {
     return returnDate <= today;
   };
 
+  const getSubscriptionStatus = (subDateStr?: string) => {
+    if (!subDateStr) return null;
+    const subDate = new Date(subDateStr);
+    const nextRenewal = new Date(subDate);
+    nextRenewal.setDate(nextRenewal.getDate() + 30);
+    
+    const today = new Date();
+    today.setHours(0,0,0,0);
+    nextRenewal.setHours(0,0,0,0);
+    
+    const diffTime = nextRenewal.getTime() - today.getTime();
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    
+    if (diffDays < 0) return { label: 'متأخر 🔴', color: 'text-red-400 border-red-900', days: `متأخر ${Math.abs(diffDays)} يوم` };
+    if (diffDays <= 5) return { label: 'تجديد قريب 🟠', color: 'text-orange-400 border-orange-900', days: `باقي ${diffDays} أيام` };
+    return { label: 'ساري 🟢', color: 'text-emerald-400 border-emerald-900', days: `يجدد في ${nextRenewal.toLocaleDateString('en-GB')}` };
+  };
+
   return (
     <div className="space-y-6 pb-24">
       {toast.msg && (
@@ -644,120 +736,174 @@ export default function Students() {
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      {/* شريط العنوان والفلتر التنفيذي للمدير */}
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-[#161a22] border border-[#232936] p-4 rounded-xl shadow-sm">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-200">
             {showTrash ? '🗑️ سلة محذوفات الطلاب' : 'سجلات الطلاب وإدارة الاشتراكات'}
           </h1>
           <p className="text-xs sm:text-sm text-gray-400 mt-1">
-            {showTrash ? 'الطلاب المحذوفين مؤقتاً (يمكن استرجاعهم)' : 'إدارة بيانات الطلاب، الحالات، والمعلمين'}
+            {showTrash ? 'الطلاب المحذوفين مؤقتاً (يمكن استرجاعهم)' : `إدارة بيانات الطلاب (${filteredStudents.length} طالب معروض)`}
           </p>
         </div>
-        <div className="flex gap-2">
-          {!showTrash && (
-            <button onClick={handleExportCSV} className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-emerald-600/20 text-emerald-400 border border-emerald-600/50 hover:bg-emerald-600 hover:text-white flex items-center gap-2">
-              <span>📊 تصدير Excel</span>
-            </button>
+
+        <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+          {isMaster && (
+            <div className="flex items-center gap-2 bg-[#0d1015] border border-[#232936] px-3 py-1.5 rounded-lg">
+              <span className="text-xs font-bold text-[#C5A059]">عرض بيانات المشرف:</span>
+              <select
+                value={selectedSupFilter}
+                onChange={(e) => setSelectedSupFilter(e.target.value)}
+                className="bg-[#0d1015] text-white text-xs font-bold outline-none cursor-pointer border border-[#232936] rounded px-2 py-1"
+              >
+                <option value="all" className="bg-[#161a22] text-white">كل المشرفين (رؤية شاملة)</option>
+                {supervisorsList.map(sup => (
+                  <option key={sup.id} value={sup.id} className="bg-[#161a22] text-white">{sup.full_name}</option>
+                ))}
+              </select>
+            </div>
           )}
-          {showTrash && students.length > 0 && (
-            <button onClick={handleEmptyTrash} disabled={bulkLoading} className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2">
-              <span>🧨 تنظيف السلة</span>
+
+          <div className="flex gap-2">
+            {!showTrash && !isMaster && (
+              <button
+                onClick={() => setIsAddFormOpen(!isAddFormOpen)}
+                className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/50 hover:bg-[#C5A059] hover:text-[#12151c] flex items-center gap-2"
+              >
+                <span>{isAddFormOpen ? '➖ إغلاق النموذج' : '➕ إضافة طالب جديد'}</span>
+              </button>
+            )}
+            {!showTrash && (
+              <button onClick={handleExportCSV} className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-emerald-600/20 text-emerald-400 border border-emerald-600/50 hover:bg-emerald-600 hover:text-white flex items-center gap-2">
+                <span>📊 تصدير Excel</span>
+              </button>
+            )}
+            {showTrash && students.length > 0 && (
+              <button onClick={handleEmptyTrash} disabled={bulkLoading} className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-red-600/20 text-red-400 border border-red-600/50 hover:bg-red-600 hover:text-white flex items-center gap-2">
+                <span>🧨 تنظيف السلة</span>
+              </button>
+            )}
+            <button onClick={() => setShowTrash(!showTrash)} className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${showTrash ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'}`}>
+              <span>{showTrash ? '🎓 عرض الطلاب النشطين' : '🗑️ سلة المحذوفات'}</span>
             </button>
-          )}
-          <button onClick={() => setShowTrash(!showTrash)} className={`px-4 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 ${showTrash ? 'bg-blue-600/20 text-blue-400 border border-blue-600/50 hover:bg-blue-600 hover:text-white' : 'bg-[#232936] text-gray-300 border border-[#232936] hover:bg-[#1b212b]'}`}>
-            <span>{showTrash ? '🎓 عرض الطلاب النشطين' : '🗑️ سلة المحذوفات'}</span>
-          </button>
+          </div>
         </div>
       </div>
       
-      {!showTrash && (
-        <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg">
-          <h2 className="text-base sm:text-lg font-bold text-white mb-4 flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[#C5A059]"></span> تسجيل طالب جديد (إدخال يدوي)
-          </h2>
-          <form onSubmit={handleAddStudent} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
-              <div className="col-span-1 md:col-span-2">
-                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم الطالب / الأسرة</label>
-                <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="مثال: عائلة محمد" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" required />
-              </div>
-              <div className="col-span-1">
-                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">الأعمار</label>
-                <input type="text" value={age} onChange={(e) => setAge(e.target.value)} placeholder="مثال: 9, 12" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
-              </div>
-              <div className="col-span-1">
-                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المسار / المواد</label>
-                <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} placeholder="مثال: قرآن" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
-              </div>
-              
-              <div className="col-span-1 md:col-span-2 relative" ref={dropdownRef}>
-                <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم</label>
-                <input
-                  type="text"
-                  value={teacherSearch}
-                  onChange={(e) => {
-                    setTeacherSearch(e.target.value);
-                    setTeacherId('');
-                    setIsTeacherDropdownOpen(true);
-                  }}
-                  onFocus={() => setIsTeacherDropdownOpen(true)}
-                  placeholder="ابحث عن معلم..."
-                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
-                  required
-                />
-                {isTeacherDropdownOpen && filteredTeachersCombobox.length > 0 && (
-                  <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
-                    {filteredTeachersCombobox.map((t) => (
-                      <li
-                        key={t.id}
-                        onClick={() => {
-                          setTeacherId(t.id);
-                          setTeacherSearch(t.full_name);
-                          setIsTeacherDropdownOpen(false);
-                        }}
-                        className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center gap-2"
+      {!showTrash && isAddFormOpen && !isMaster && (
+        <div className="animate-in fade-in slide-in-from-top-4 duration-300">
+          <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg mb-6">
+            <h2 className="text-base sm:text-lg font-bold text-white mb-4 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-[#C5A059]"></span> تسجيل طالب جديد (إدخال يدوي)
+            </h2>
+            <form onSubmit={handleAddStudent} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+                <div className="col-span-1 md:col-span-2">
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">اسم الطالب / الأسرة</label>
+                  <input type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="مثال: عائلة محمد" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" required />
+                </div>
+                <div className="col-span-1">
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">الأعمار</label>
+                  <input type="text" value={age} onChange={(e) => setAge(e.target.value)} placeholder="مثال: 9, 12" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                </div>
+                <div className="col-span-1">
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">المسار / المواد</label>
+                  <input type="text" value={subjects} onChange={(e) => setSubjects(e.target.value)} placeholder="مثال: قرآن" className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                </div>
+                
+                <div className="col-span-1 md:col-span-2 relative" ref={dropdownRef}>
+                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تعيين المعلم</label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={teacherSearch}
+                      onChange={(e) => {
+                        setTeacherSearch(e.target.value);
+                        if(teacherId) setTeacherId('');
+                        setIsTeacherDropdownOpen(true);
+                      }}
+                      onFocus={(e) => {
+                        setIsTeacherDropdownOpen(true);
+                        e.target.select();
+                      }}
+                      placeholder="ابحث عن معلم..."
+                      className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059] pr-8"
+                      required
+                    />
+                    {teacherId && (
+                      <button 
+                        type="button" 
+                        onClick={() => { setTeacherId(''); setTeacherSearch(''); setIsTeacherDropdownOpen(true); }}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-red-400 text-lg transition-colors"
+                        title="مسح الاختيار"
                       >
-                        <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
-                          {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
-                        </span>
-                        {t.full_name}
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                        ✖
+                      </button>
+                    )}
+                  </div>
+
+                  {activeTeacherStats && teacherId && (
+                    <div className="mt-2 bg-[#0d1015] border border-[#232936] rounded-md p-2 flex justify-between items-center text-[10px] sm:text-xs">
+                      <span className="text-emerald-400 font-bold">{activeTeacherStats.students} طلاب</span>
+                      <span className="text-blue-400 font-bold">{activeTeacherStats.hours} ساعة</span>
+                      <span className="text-orange-400 font-bold">{activeTeacherStats.trials} ترايلات</span>
+                    </div>
+                  )}
+
+                  {isTeacherDropdownOpen && filteredTeachersCombobox.length > 0 && (
+                    <ul className="absolute z-20 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
+                      {filteredTeachersCombobox.map((t) => (
+                        <li
+                          key={t.id}
+                          onClick={() => {
+                            setTeacherId(t.id);
+                            setTeacherSearch(t.full_name);
+                            setIsTeacherDropdownOpen(false);
+                          }}
+                          className="px-4 py-2 hover:bg-[#232936] cursor-pointer text-white flex items-center gap-2"
+                        >
+                          <span className={`text-[9px] px-1.5 py-0.5 rounded ${t.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                            {t.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                          </span>
+                          {t.full_name}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="col-span-1 md:col-span-2">
+                  <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">رابط جروب الأسرة (WhatsApp)</label>
+                  <input type="url" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
+                </div>
               </div>
 
-              <div className="col-span-1 md:col-span-2">
-                <label className="block text-emerald-400 text-xs sm:text-sm font-bold mb-2">رابط جروب الأسرة (WhatsApp)</label>
-                <input type="url" value={familyGroupLink} onChange={(e) => setFamilyGroupLink(e.target.value)} placeholder="https://chat.whatsapp.com/..." className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-emerald-500" dir="ltr" />
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 bg-[#0d1015]/50 p-4 rounded-lg border border-[#232936]">
+                <div>
+                  <label className="block text-[#C5A059] text-xs font-bold mb-2">الحصص</label>
+                  <input type="number" value={sessionsCount} onChange={e=>setSessionsCount(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                </div>
+                <div>
+                  <label className="block text-[#C5A059] text-xs font-bold mb-2">المدة (د)</label>
+                  <input type="number" value={sessionDuration} onChange={e=>setSessionDuration(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                </div>
+                <div>
+                  <label className="block text-[#C5A059] text-xs font-bold mb-2">سعر الساعة</label>
+                  <input type="number" step="0.5" value={hourlyRate} onChange={e=>setHourlyRate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
+                </div>
+                <div>
+                  <label className="block text-[#C5A059] text-xs font-bold mb-2">تاريخ الاشتراك</label>
+                  <input type="date" value={subscriptionDate} onChange={e=>setSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                </div>
               </div>
-            </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 bg-[#0d1015]/50 p-4 rounded-lg border border-[#232936]">
-              <div>
-                <label className="block text-[#C5A059] text-xs font-bold mb-2">الحصص</label>
-                <input type="number" value={sessionsCount} onChange={e=>setSessionsCount(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+              <div className="mt-2">
+                <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-[#C5A059] to-[#D4AF37] hover:from-[#D4AF37] hover:to-[#C5A059] text-[#12151c] font-bold px-4 py-3 rounded-lg flex items-center justify-center gap-2 text-sm sm:text-base">
+                  <span>➕</span> تسجيل الطالب في النظام
+                </button>
               </div>
-              <div>
-                <label className="block text-[#C5A059] text-xs font-bold mb-2">المدة (د)</label>
-                <input type="number" value={sessionDuration} onChange={e=>setSessionDuration(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
-              </div>
-              <div>
-                <label className="block text-[#C5A059] text-xs font-bold mb-2">سعر الساعة</label>
-                <input type="number" step="0.5" value={hourlyRate} onChange={e=>setHourlyRate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" dir="ltr" />
-              </div>
-              <div>
-                <label className="block text-[#C5A059] text-xs font-bold mb-2">تاريخ الاشتراك</label>
-                <input type="date" value={subscriptionDate} onChange={e=>setSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-3 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
-              </div>
-            </div>
-
-            <div className="mt-2">
-              <button type="submit" disabled={loading} className="w-full bg-gradient-to-r from-[#C5A059] to-[#D4AF37] hover:from-[#D4AF37] hover:to-[#C5A059] text-[#12151c] font-bold px-4 py-3 rounded-lg flex items-center justify-center gap-2 text-sm sm:text-base">
-                <span>➕</span> تسجيل الطالب في النظام
-              </button>
-            </div>
-          </form>
+            </form>
+          </div>
         </div>
       )}
 
@@ -797,122 +943,141 @@ export default function Students() {
         </div>
       </div>
 
-      <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg overflow-hidden">
-        <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center">
-          <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5]">
+      <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg overflow-hidden transition-all duration-300">
+        <div 
+          className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center cursor-pointer hover:bg-[#1b212b] transition-colors"
+          onClick={() => setIsTableOpen(!isTableOpen)}
+        >
+          <h3 className="font-bold text-xs sm:text-sm text-[#9BA5B5] select-none">
             {showTrash ? 'الطلاب المحذوفين' : 'سجل الطلاب الكلي'} ({filteredStudents.length})
           </h3>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-right min-w-[950px] text-xs sm:text-sm">
-            <thead className="bg-[#0d1015] text-[#6B7A90]">
-              <tr>
-                <th className="p-4 w-12 text-center">
-                  <input type="checkbox" onChange={handleSelectAll} checked={selectedStudents.length === paginatedStudents.length && paginatedStudents.length > 0} className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" />
-                </th>
-                <th className="p-4">الطالب / الأسرة</th>
-                <th className="p-4">المعلم</th>
-                <th className="p-4 text-center">الماليات والدفع</th>
-                <th className="p-4 text-center">التواصل</th>
-                <th className="p-4 text-center">الحالة</th>
-                <th className="p-4 text-center">الإجراءات</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#232936]">
-              {paginatedStudents.map((student) => {
-                const overdueReturn = student.status === 'paused' && isReturnOverdue(student.pause_expected_return);
-                return (
-                  <tr key={student.id} className={`hover:bg-[#1b212b]/50 ${student.status === 'stopped' ? 'opacity-60 grayscale' : ''} ${selectedStudents.includes(student.id) ? 'bg-[#C5A059]/10' : ''}`}>
-                    <td className="p-4 text-center">
-                      <input type="checkbox" checked={selectedStudents.includes(student.id)} onChange={() => handleSelectStudent(student.id)} className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" />
-                    </td>
-                    <td className="p-4 cursor-pointer" onClick={() => handleSelectStudent(student.id)}>
-                      <div className="font-bold text-white whitespace-nowrap flex items-center gap-2">
-                        {student.student_name || 'بدون اسم'}
-                        {overdueReturn && (
-                          <span className="text-[10px] bg-red-900/40 text-red-400 border border-red-900/50 px-2 py-0.5 rounded-full font-bold animate-pulse">
-                            ⚠️ حان موعد العودة!
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10px] sm:text-xs text-gray-400 mt-1 whitespace-nowrap">
-                        {student.subjects || 'لم تحدد المادة'} {student.age ? `(العمر: ${student.age})` : ''}
-                      </div>
-                      {student.status === 'paused' && student.pause_expected_return && (
-                        <div className="text-[10px] text-orange-400 mt-0.5">
-                          تاريخ العودة: {student.pause_expected_return}
-                        </div>
-                      )}
-                    </td>
-                    <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap flex items-center gap-1.5 h-full pt-6">
-                      {student.teachers && (
-                        <span className={`text-[9px] px-1.5 py-0.5 rounded ${student.teachers.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
-                          {student.teachers.gender === 'female' ? 'أستاذة' : 'أستاذ'}
-                        </span>
-                      )}
-                      {student.teachers?.full_name || 'غير محدد'}
-                    </td>
-                    <td className="p-4 text-center whitespace-nowrap">
-                      <div className="flex flex-col gap-1 items-center">
-                        <select value={student.billing_status} onChange={(e) => handleUpdateBilling(student.id, e.target.value)} disabled={showTrash} className={`px-2 py-1 rounded text-[10px] font-bold outline-none cursor-pointer border ${student.billing_status === 'paid' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : 'bg-red-900/40 text-red-400 border-red-900/50'}`}>
-                          <option value="paid">خالص 🟢</option>
-                          <option value="unpaid">متأخر 🔴</option>
-                        </select>
-                        <span className="text-[10px] text-gray-400 font-bold">السعر: {student.hourly_rate}</span>
-                      </div>
-                    </td>
-                    <td className="p-4 text-center whitespace-nowrap">
-                      <button onClick={() => openWhatsApp(student.family_group_link)} className="bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white px-3 py-1.5 rounded-lg transition-colors font-bold text-xs">
-                        مراسلة 💬
-                      </button>
-                    </td>
-                    <td className="p-4 text-center whitespace-nowrap">
-                      <select value={student.status} onChange={(e) => handleUpdateStatus(student.id, e.target.value)} disabled={showTrash} className={`px-2 py-1.5 rounded-lg text-xs font-bold outline-none cursor-pointer border ${student.status === 'active' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : student.status === 'paused' ? 'bg-orange-900/40 text-orange-400 border-orange-900/50' : 'bg-red-900/40 text-red-400 border-red-900/50'}`}>
-                        <option value="active">نشط 🟢</option>
-                        <option value="paused">متوقف 🟠</option>
-                        <option value="stopped">منسحب 🔴</option>
-                      </select>
-                    </td>
-                    <td className="p-4 text-center whitespace-nowrap">
-                      <div className="flex justify-center items-center gap-2">
-                        {!showTrash ? (
-                          <>
-                            <button onClick={() => openInvoiceModal(student)} title="إصدار فاتورة" className="bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white px-2.5 py-1.5 rounded-lg transition-colors font-bold text-xs">🧾 فاتورة</button>
-                            <button onClick={() => openEditModal(student)} title="تعديل بيانات الطالب" className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">✏️</button>
-                            <button onClick={() => handleToggleDelete(student.id, false)} title="نقل لسلة المحذوفات" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">🗑️</button>
-                          </>
-                        ) : (
-                          <>
-                            <button onClick={() => handleToggleDelete(student.id, true)} title="استرجاع الطالب" className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️</button>
-                            <button onClick={() => handleHardDeleteSingle(student.id)} title="حذف نهائي" className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌</button>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {paginatedStudents.length === 0 && (
-            <div className="p-8 text-center text-gray-500 font-bold text-sm">
-              لا توجد بيانات مطابقة للبحث أو الفلتر المختار.
-            </div>
-          )}
+          <button className="text-[#C5A059] font-bold text-sm select-none">
+            {isTableOpen ? '➖ إخفاء السجل' : '➕ عرض السجل'}
+          </button>
         </div>
         
-        {totalPages > 1 && (
-          <div className="p-4 border-t border-[#232936] flex justify-between items-center bg-[#0d1015]">
-            <button onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))} disabled={currentPage === 1} className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors">السابق</button>
-            <span className="text-sm font-bold text-[#9BA5B5]">صفحة {currentPage} من {totalPages}</span>
-            <button onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))} disabled={currentPage === totalPages} className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors">التالي</button>
+        {isTableOpen && (
+          <div className="animate-in fade-in duration-200">
+            <div className="overflow-x-auto">
+              <table className="w-full text-right min-w-[950px] text-xs sm:text-sm">
+                <thead className="bg-[#0d1015] text-[#6B7A90]">
+                  <tr>
+                    <th className="p-4 w-12 text-center">
+                      <input type="checkbox" onChange={handleSelectAll} checked={selectedStudents.length === paginatedStudents.length && paginatedStudents.length > 0} className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" />
+                    </th>
+                    <th className="p-4">الطالب / الأسرة</th>
+                    <th className="p-4">المعلم</th>
+                    <th className="p-4 text-center">الماليات والدفع</th>
+                    <th className="p-4 text-center">التواصل</th>
+                    <th className="p-4 text-center">الحالة</th>
+                    <th className="p-4 text-center">الإجراءات</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#232936]">
+                  {paginatedStudents.map((student) => {
+                    const overdueReturn = student.status === 'paused' && isReturnOverdue(student.pause_expected_return);
+                    const subStatus = getSubscriptionStatus(student.subscription_date);
+
+                    return (
+                      <tr key={student.id} className={`hover:bg-[#1b212b]/50 ${student.status === 'stopped' ? 'opacity-60 grayscale' : ''} ${selectedStudents.includes(student.id) ? 'bg-[#C5A059]/10' : ''}`}>
+                        <td className="p-4 text-center">
+                          <input type="checkbox" checked={selectedStudents.includes(student.id)} onChange={() => handleSelectStudent(student.id)} className="w-4 h-4 rounded border-[#232936] bg-[#0d1015] accent-[#C5A059] cursor-pointer" />
+                        </td>
+                        <td className="p-4 cursor-pointer" onClick={() => handleSelectStudent(student.id)}>
+                          <div className="font-bold text-white whitespace-nowrap flex items-center gap-2">
+                            {student.student_name || 'بدون اسم'}
+                            {overdueReturn && (
+                              <span className="text-[10px] bg-red-900/40 text-red-400 border border-red-900/50 px-2 py-0.5 rounded-full font-bold animate-pulse">
+                                ⚠️ حان موعد العودة!
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] sm:text-xs text-gray-400 mt-1 whitespace-nowrap">
+                            {student.subjects || 'لم تحدد المادة'} {student.age ? `(العمر: ${student.age})` : ''}
+                          </div>
+                          {student.status === 'paused' && student.pause_expected_return && (
+                            <div className="text-[10px] text-orange-400 mt-0.5">
+                              تاريخ العودة: {student.pause_expected_return}
+                            </div>
+                          )}
+                        </td>
+                        <td className="p-4 text-[#C5A059] font-semibold whitespace-nowrap flex items-center gap-1.5 h-full pt-6">
+                          {student.teachers && (
+                            <span className={`text-[9px] px-1.5 py-0.5 rounded ${student.teachers.gender === 'female' ? 'bg-pink-900/30 text-pink-400' : 'bg-blue-900/30 text-blue-400'}`}>
+                              {student.teachers.gender === 'female' ? 'أستاذة' : 'أستاذ'}
+                            </span>
+                          )}
+                          {student.teachers?.full_name || 'غير محدد'}
+                        </td>
+                        <td className="p-4 text-center whitespace-nowrap">
+                          <div className="flex flex-col gap-1 items-center">
+                            <select value={student.billing_status} onChange={(e) => handleUpdateBilling(student.id, e.target.value)} disabled={showTrash} className={`px-2 py-1 rounded text-[10px] font-bold outline-none cursor-pointer border ${student.billing_status === 'paid' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : 'bg-red-900/40 text-red-400 border-red-900/50'}`}>
+                              <option value="paid">خالص 🟢</option>
+                              <option value="unpaid">متأخر 🔴</option>
+                            </select>
+                            
+                            {subStatus && (
+                              <div className={`text-[9px] font-bold ${subStatus.color} mt-0.5 border px-2 py-0.5 rounded-md`}>
+                                {subStatus.label} <span className="opacity-80 block text-[8px]">{subStatus.days}</span>
+                              </div>
+                            )}
+
+                          </div>
+                        </td>
+                        <td className="p-4 text-center whitespace-nowrap">
+                          <button onClick={() => openWhatsApp(student.family_group_link)} className="bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white px-3 py-1.5 rounded-lg transition-colors font-bold text-xs">
+                            مراسلة 💬
+                          </button>
+                        </td>
+                        <td className="p-4 text-center whitespace-nowrap">
+                          <select value={student.status} onChange={(e) => handleUpdateStatus(student.id, e.target.value)} disabled={showTrash} className={`px-2 py-1.5 rounded-lg text-xs font-bold outline-none cursor-pointer border ${student.status === 'active' ? 'bg-emerald-900/40 text-emerald-400 border-emerald-900/50' : student.status === 'paused' ? 'bg-orange-900/40 text-orange-400 border-orange-900/50' : 'bg-red-900/40 text-red-400 border-red-900/50'}`}>
+                            <option value="active">نشط 🟢</option>
+                            <option value="paused">متوقف 🟠</option>
+                            <option value="stopped">منسحب 🔴</option>
+                          </select>
+                        </td>
+                        <td className="p-4 text-center whitespace-nowrap">
+                          <div className="flex justify-center items-center gap-2">
+                            {!showTrash ? (
+                              <>
+                                <button onClick={() => openInvoiceModal(student)} title="إصدار فاتورة" className="bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white px-2.5 py-1.5 rounded-lg transition-colors font-bold text-xs">🧾 فاتورة</button>
+                                <button onClick={() => openEditModal(student)} title="تعديل بيانات الطالب" className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">✏️</button>
+                                <button onClick={() => handleToggleDelete(student.id, false)} title="نقل لسلة المحذوفات" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">🗑️</button>
+                              </>
+                            ) : (
+                              <>
+                                <button onClick={() => handleToggleDelete(student.id, true)} title="استرجاع الطالب" className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">♻️</button>
+                                <button onClick={() => handleHardDeleteSingle(student.id)} title="حذف نهائي" className="bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">❌</button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {paginatedStudents.length === 0 && (
+                <div className="p-8 text-center text-gray-500 font-bold text-sm">
+                  لا توجد بيانات مطابقة للبحث أو الفلتر المختار.
+                </div>
+              )}
+            </div>
+            
+            {totalPages > 1 && (
+              <div className="p-4 border-t border-[#232936] flex justify-between items-center bg-[#0d1015]">
+                <button onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))} disabled={currentPage === 1} className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors">السابق</button>
+                <span className="text-sm font-bold text-[#9BA5B5]">صفحة {currentPage} من {totalPages}</span>
+                <button onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))} disabled={currentPage === totalPages} className="bg-[#1b212b] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm font-bold border border-[#232936] hover:bg-[#232936] transition-colors">التالي</button>
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {pausingStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
-          <div className="bg-[#161a22] border border-orange-500/50 rounded-2xl p-6 w-full max-w-md shadow-[0_0_30px_rgba(249,115,22,0.25)]">
+          <div className="bg-[#161a22] border border-orange-500/50 rounded-2xl p-6 w-full max-w-md shadow-[0_0_30px_rgba(249,115,22,0.25)] animate-in zoom-in-95">
             <h2 className="text-lg font-bold text-orange-400 mb-4 flex items-center gap-2">
               ⏸️ جدولة التوقف المؤقت: {pausingStudent.student_name}
             </h2>
@@ -944,7 +1109,7 @@ export default function Students() {
 
       {editingStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
-          <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-2xl shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto">
+          <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-2xl shadow-[0_0_30px_rgba(197,160,89,0.25)] max-h-[90vh] overflow-y-auto animate-in zoom-in-95">
             <h2 className="text-lg font-bold text-[#C5A059] mb-4 flex items-center gap-2">
               ✏️ تعديل بيانات الطالب والماليات
             </h2>
@@ -967,19 +1132,34 @@ export default function Students() {
                 </div>
                 <div className="relative" ref={editDropdownRef}>
                   <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تغيير المعلم</label>
-                  <input
-                    type="text"
-                    value={editTeacherSearch}
-                    onChange={(e) => {
-                      setTeacherSearch(e.target.value);
-                      setEditTeacherId('');
-                      setIsEditTeacherDropdownOpen(true);
-                    }}
-                    onFocus={() => setIsEditTeacherDropdownOpen(true)}
-                    placeholder="ابحث عن معلم..."
-                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]"
-                    required
-                  />
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={editTeacherSearch}
+                      onChange={(e) => {
+                        setEditTeacherSearch(e.target.value);
+                        if(editTeacherId) setEditTeacherId('');
+                        setIsEditTeacherDropdownOpen(true);
+                      }}
+                      onFocus={(e) => {
+                        setIsEditTeacherDropdownOpen(true);
+                        e.target.select();
+                      }}
+                      placeholder="ابحث عن معلم..."
+                      className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm focus:outline-none focus:border-[#C5A059] pr-8"
+                      required
+                    />
+                    {editTeacherId && (
+                      <button 
+                        type="button" 
+                        onClick={() => { setEditTeacherId(''); setEditTeacherSearch(''); setIsEditTeacherDropdownOpen(true); }}
+                        className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-red-400 text-lg transition-colors"
+                        title="مسح الاختيار"
+                      >
+                        ✖
+                      </button>
+                    )}
+                  </div>
                   {isEditTeacherDropdownOpen && filteredEditTeachersCombobox.length > 0 && (
                     <ul className="absolute z-10 w-full mt-1 bg-[#1b212b] border border-[#232936] rounded-lg max-h-48 overflow-y-auto shadow-xl text-sm">
                       {filteredEditTeachersCombobox.map((t) => (
@@ -1018,7 +1198,7 @@ export default function Students() {
                 </div>
                 <div>
                   <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">تاريخ الاشتراك</label>
-                  <input type="date" value={editSubscriptionDate} onChange={e=>setEditSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                  <input type="date" value={editSubscriptionDate} onChange={e=>setSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
                 </div>
               </div>
 
@@ -1041,7 +1221,7 @@ export default function Students() {
 
       {invoiceStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
-          <div className="bg-[#1b212b] border border-blue-900/50 rounded-2xl p-6 w-full max-w-lg shadow-[0_0_40px_rgba(59,130,246,0.2)]">
+          <div className="bg-[#1b212b] border border-blue-900/50 rounded-2xl p-6 w-full max-w-lg shadow-[0_0_40px_rgba(59,130,246,0.2)] animate-in zoom-in-95">
             <div className="flex justify-between items-center mb-4 border-b border-[#232936] pb-3">
               <h2 className="text-lg font-bold text-blue-400 flex items-center gap-2">🧾 إصدار فاتورة: {invoiceStudent.student_name}</h2>
               <button onClick={() => setInvoiceStudent(null)} className="text-gray-400 hover:text-white">❌</button>

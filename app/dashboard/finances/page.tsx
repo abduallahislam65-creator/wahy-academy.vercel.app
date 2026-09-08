@@ -2,21 +2,23 @@
 "use client";
 
 import { useState, useEffect } from 'react';
-import { createClient } from '@supabase/supabase-js';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL || '',
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
-);
+import { createBrowserClient } from '@supabase/ssr';
 
 export default function Finances() {
+  const [supabase] = useState(() =>
+    createBrowserClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+    )
+  );
+
   const [activeTab, setActiveTab] = useState<'teachers' | 'supervisors' | 'vault'>('teachers');
   const [teachers, setTeachers] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<string>('');
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [isMaster, setIsMaster] = useState(false);
-  
-  const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
+
+  const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' | null }>({ msg: '', type: null });
   const showToast = (msg: string, type: 'success' | 'error') => {
     setToast({ msg, type });
     setTimeout(() => setToast({ msg: '', type: null }), 3000);
@@ -27,18 +29,31 @@ export default function Finances() {
   }, []);
 
   const fetchInitialData = async () => {
+    // 1. التحقق الآمن عبر الكوكيز وتوحيد الحروف
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
       setCurrentUserId(user.id);
-      const { data: profile } = await supabase.from('profiles').select('full_name, role').eq('id', user.id).single();
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('full_name, role')
+        .eq('id', user.id)
+        .single();
+
       if (profile) {
         setCurrentUser(profile.full_name || 'مشرف');
-        if (profile.role === 'master' || profile.role === 'admin') {
+        const userRole = (profile.role || '').toLowerCase().trim();
+        if (userRole === 'master' || userRole === 'admin') {
           setIsMaster(true);
         }
       }
     }
-    const { data: tData } = await supabase.from('teachers').select('*').eq('is_active', true).eq('is_deleted', false);
+
+    const { data: tData } = await supabase
+      .from('teachers')
+      .select('*')
+      .eq('is_active', true)
+      .eq('is_deleted', false);
+
     if (tData) setTeachers(tData);
   };
 
@@ -65,29 +80,31 @@ export default function Finances() {
       .eq('teacher_id', tId)
       .eq('status', 'active')
       .eq('is_deleted', false);
+
     if (stData) {
       let total = 0;
-      stData.forEach(s => {
-        total += (s.sessions_count || 0) * (s.session_duration || 0) / 60;
+      stData.forEach((s) => {
+        total += ((s.sessions_count || 0) * (s.session_duration || 0)) / 60;
       });
       setWorkedHours(total.toString());
-      if(total > 0) showToast('تم سحب ساعات المعلم التلقائية بنجاح!', 'success');
+      if (total > 0) showToast('تم سحب ساعات المعلم التلقائية بنجاح!', 'success');
     }
   };
 
-  const selectedTeacher = teachers.find(t => t.id === selectedTeacherId);
+  const selectedTeacher = teachers.find((t) => t.id === selectedTeacherId);
   const baseSalary = selectedTeacher ? (parseFloat(workedHours) || 0) * (selectedTeacher.hourly_rate || 0) : 0;
   const netSalary = baseSalary + (parseFloat(bonus) || 0) - (parseFloat(deduction) || 0);
 
-  const teacherMessage = selectedTeacher ? `السلام عليكم أستاذ ${selectedTeacher.full_name}،
+  const teacherMessage = selectedTeacher
+    ? `السلام عليكم أستاذ ${selectedTeacher.full_name}،
 مرفق تفاصيل راتب الشهر:
 ساعات العمل: ${workedHours || 0} ساعة
 قيمة الساعة: ${selectedTeacher.hourly_rate} ${selectedTeacher.currency}
 الإضافي: ${bonus} | الخصم: ${deduction}
 إجمالي الراتب المستحق: ${netSalary.toFixed(2)} ${selectedTeacher.currency}
-سيتم التحويل على رقم الكاش المسجل: ${selectedTeacher.cash_number || 'غير مسجل'}` : '';
+سيتم التحويل على رقم الكاش المسجل: ${selectedTeacher.cash_number || 'غير مسجل'}`
+    : '';
 
-  // حفظ الإيصال في جدول teacher_payslips ثم فتح الطباعة
   const handleSaveAndPrintTeacherPDF = async () => {
     if (!selectedTeacher) return;
     setIsSavingPayslip(true);
@@ -95,21 +112,23 @@ export default function Finances() {
     const now = new Date();
     const monthYear = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
-    const { error } = await supabase.from('teacher_payslips').insert([{
-      teacher_id: selectedTeacher.id,
-      supervisor_id: currentUserId || null,
-      month_year: monthYear,
-      actual_hours: parseFloat(workedHours) || 0,
-      expected_next_month_hours: parseFloat(workedHours) || 0,
-      hourly_rate_snapshot: selectedTeacher.hourly_rate || 0,
-      bonus: parseFloat(bonus) || 0,
-      deduction: parseFloat(deduction) || 0,
-      bonus_reason: reason || '',
-      deduction_reason: reason || '',
-      net_salary: netSalary,
-      currency: selectedTeacher.currency || 'EGP',
-      status: 'paid'
-    }]);
+    const { error } = await supabase.from('teacher_payslips').insert([
+      {
+        teacher_id: selectedTeacher.id,
+        supervisor_id: currentUserId || null,
+        month_year: monthYear,
+        actual_hours: parseFloat(workedHours) || 0,
+        expected_next_month_hours: parseFloat(workedHours) || 0,
+        hourly_rate_snapshot: selectedTeacher.hourly_rate || 0,
+        bonus: parseFloat(bonus) || 0,
+        deduction: parseFloat(deduction) || 0,
+        bonus_reason: reason || '',
+        deduction_reason: reason || '',
+        net_salary: netSalary,
+        currency: selectedTeacher.currency || 'EGP',
+        status: 'paid',
+      },
+    ]);
 
     setIsSavingPayslip(false);
 
@@ -120,7 +139,10 @@ export default function Finances() {
     }
 
     const printWindow = window.open('', '_blank');
-    if (!printWindow) { showToast('اسمح بالنوافذ المنبثقة', 'error'); return; }
+    if (!printWindow) {
+      showToast('اسمح بالنوافذ المنبثقة', 'error');
+      return;
+    }
 
     const html = `
       <html dir="rtl" lang="ar">
@@ -175,7 +197,10 @@ export default function Finances() {
   const handleAutoCalcSupervisor = async () => {
     setIsAutoCalculatingSup(true);
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) { setIsAutoCalculatingSup(false); return; }
+    if (!user) {
+      setIsAutoCalculatingSup(false);
+      return;
+    }
 
     const currentMonthNum = new Date().getMonth() + 1;
     const currentYear = new Date().getFullYear();
@@ -188,9 +213,12 @@ export default function Finances() {
       .eq('is_deleted', false);
 
     if (stData) {
-      let expected = 0; let added = 0; let paused = 0; let stopped = 0;
-      stData.forEach(s => {
-        const hrs = (s.sessions_count || 0) * (s.session_duration || 0) / 60;
+      let expected = 0;
+      let added = 0;
+      let paused = 0;
+      let stopped = 0;
+      stData.forEach((s) => {
+        const hrs = ((s.sessions_count || 0) * (s.session_duration || 0)) / 60;
         if (s.status === 'active') expected += hrs;
         if (s.status === 'paused') paused += hrs;
         if (s.status === 'stopped') stopped += hrs;
@@ -201,7 +229,7 @@ export default function Finances() {
       setReportAddedHours(added.toString());
       setReportPausedHours(paused.toString());
       setReportStoppedHours(stopped.toString());
-      setReportActualHours(expected.toString()); 
+      setReportActualHours(expected.toString());
       setReportMonth(currentMonthNum.toString());
       showToast('تم سحب ساعات المشرف تلقائياً من قاعدة البيانات 🪄', 'success');
     }
@@ -225,12 +253,11 @@ ${reportStoppedHours || 0}`;
   // ================= 3. قسم خزينة الإدارة والمصروفات =================
   const [vaultTimeFilter, setVaultTimeFilter] = useState('all');
   const [totalRevenue, setTotalRevenue] = useState(0);
-  const [collectedRevenue, setCollectedRevenue] = useState(0); 
-  const [pendingRevenue, setPendingRevenue] = useState(0); 
+  const [collectedRevenue, setCollectedRevenue] = useState(0);
+  const [pendingRevenue, setPendingRevenue] = useState(0);
   const [totalTeachersCostUSD, setTotalTeachersCostUSD] = useState(0);
   const [supervisorsCostUSD, setSupervisorsCostUSD] = useState('0');
-  
-  // المصروفات الفعلية المربوطة بجدول expenses
+
   const [recordedExpensesUSD, setRecordedExpensesUSD] = useState(0);
   const [showAddExpenseModal, setShowAddExpenseModal] = useState(false);
   const [expenseTitle, setExpenseTitle] = useState('');
@@ -261,7 +288,7 @@ ${reportStoppedHours || 0}`;
   const fetchVaultData = async (rateOverride?: number) => {
     setVaultLoading(true);
     const activeRate = rateOverride || exchangeRate || 50.0;
-    
+
     let startDate = new Date();
     if (vaultTimeFilter === 'month') startDate.setMonth(startDate.getMonth() - 1);
     else if (vaultTimeFilter === '3months') startDate.setMonth(startDate.getMonth() - 3);
@@ -271,41 +298,38 @@ ${reportStoppedHours || 0}`;
     const startDateISO = startDate.toISOString();
     const startDateOnly = startDate.toISOString().split('T')[0];
 
-    // 1. الطلاب
     const { data: activeStudents } = await supabase
       .from('students')
       .select('sessions_count, session_duration, hourly_rate, teacher_id, billing_status')
       .eq('status', 'active')
       .gte('created_at', startDateISO)
       .eq('is_deleted', false);
-      
-    // 2. المعلمين
+
     const { data: activeTeachers } = await supabase
       .from('teachers')
       .select('id, hourly_rate, currency')
       .eq('is_active', true)
       .eq('is_deleted', false);
 
-    // 3. جلب المصروفات الفعلية المسجلة في جدول expenses
     const { data: expensesData } = await supabase
       .from('expenses')
       .select('*')
       .gte('expense_date', startDateOnly);
 
-    let collRev = 0; 
-    let pendRev = 0; 
+    let collRev = 0;
+    let pendRev = 0;
     let tCostUSD = 0;
 
     if (activeStudents) {
-      activeStudents.forEach(st => {
-        const hrs = (st.sessions_count || 0) * (st.session_duration || 0) / 60;
-        const rev = hrs * (st.hourly_rate || 0); 
-        
+      activeStudents.forEach((st) => {
+        const hrs = ((st.sessions_count || 0) * (st.session_duration || 0)) / 60;
+        const rev = hrs * (st.hourly_rate || 0);
+
         if (st.billing_status === 'paid') collRev += rev;
         else pendRev += rev;
-        
+
         if (activeTeachers && st.teacher_id) {
-          const teacher = activeTeachers.find(t => t.id === st.teacher_id);
+          const teacher = activeTeachers.find((t) => t.id === st.teacher_id);
           if (teacher) {
             const rawCost = hrs * (teacher.hourly_rate || 0);
             if (teacher.currency === 'EGP') {
@@ -318,10 +342,9 @@ ${reportStoppedHours || 0}`;
       });
     }
 
-    // حساب إجمالي المصروفات بالدولار
     let totalExpUSD = 0;
     if (expensesData) {
-      expensesData.forEach(exp => {
+      expensesData.forEach((exp) => {
         const amt = parseFloat(exp.amount) || 0;
         if (exp.currency === 'EGP') {
           totalExpUSD += amt / activeRate;
@@ -330,7 +353,7 @@ ${reportStoppedHours || 0}`;
         }
       });
     }
-    
+
     setCollectedRevenue(collRev);
     setPendingRevenue(pendRev);
     setTotalRevenue(collRev + pendRev);
@@ -344,13 +367,15 @@ ${reportStoppedHours || 0}`;
     if (!expenseTitle || !expenseAmount) return;
     setIsAddingExpense(true);
 
-    const { error } = await supabase.from('expenses').insert([{
-      title: expenseTitle,
-      amount: parseFloat(expenseAmount),
-      currency: expenseCurrency,
-      expense_date: expenseDate,
-      created_by: currentUserId || null
-    }]);
+    const { error } = await supabase.from('expenses').insert([
+      {
+        title: expenseTitle,
+        amount: parseFloat(expenseAmount),
+        currency: expenseCurrency,
+        expense_date: expenseDate,
+        created_by: currentUserId || null,
+      },
+    ]);
 
     setIsAddingExpense(false);
 
@@ -370,7 +395,7 @@ ${reportStoppedHours || 0}`;
       fetchVaultData();
       fetchLiveExchangeRate();
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, vaultTimeFilter, isMaster]);
 
   const handleRateChange = (newRate: number) => {
@@ -383,9 +408,19 @@ ${reportStoppedHours || 0}`;
 
   const generateVaultPDF = () => {
     const printWindow = window.open('', '_blank');
-    if (!printWindow) { showToast('اسمح بالنوافذ المنبثقة', 'error'); return; }
+    if (!printWindow) {
+      showToast('اسمح بالنوافذ المنبثقة', 'error');
+      return;
+    }
 
-    const filterText = vaultTimeFilter === 'month' ? 'هذا الشهر' : vaultTimeFilter === '3months' ? 'آخر 3 أشهر' : vaultTimeFilter === '6months' ? 'آخر 6 أشهر' : 'المدة الكلية';
+    const filterText =
+      vaultTimeFilter === 'month'
+        ? 'هذا الشهر'
+        : vaultTimeFilter === '3months'
+        ? 'آخر 3 أشهر'
+        : vaultTimeFilter === '6months'
+        ? 'آخر 6 أشهر'
+        : 'المدة الكلية';
 
     const html = `
       <html dir="rtl" lang="ar">
@@ -448,7 +483,11 @@ ${reportStoppedHours || 0}`;
   return (
     <div className="space-y-6 pb-24">
       {toast.msg && (
-        <div className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-full shadow-2xl font-bold text-sm flex items-center gap-2 ${toast.type === 'success' ? 'bg-emerald-500 text-white' : 'bg-red-500 text-white'}`}>
+        <div
+          className={`fixed top-6 left-1/2 -translate-x-1/2 z-50 px-6 py-3 rounded-full shadow-2xl font-bold text-sm flex items-center gap-2 ${
+            toast.type === 'success' ? 'bg-emerald-500 text-white' : 'bg-red-500 text-white'
+          }`}
+        >
           {toast.msg}
         </div>
       )}
@@ -459,15 +498,35 @@ ${reportStoppedHours || 0}`;
       </div>
 
       <div className="flex bg-[#161a22] border border-[#232936] rounded-lg p-1 overflow-x-auto whitespace-nowrap">
-        <button onClick={() => setActiveTab('teachers')} className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${activeTab === 'teachers' ? 'bg-[#C5A059] text-[#12151c] shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'}`}>👨‍🏫 رواتب المعلمين</button>
-        <button onClick={() => setActiveTab('supervisors')} className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${activeTab === 'supervisors' ? 'bg-[#C5A059] text-[#12151c] shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'}`}>👨‍💼 تقرير المشرف</button>
+        <button
+          onClick={() => setActiveTab('teachers')}
+          className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${
+            activeTab === 'teachers' ? 'bg-[#C5A059] text-[#12151c] shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'
+          }`}
+        >
+          👨‍🏫 رواتب المعلمين
+        </button>
+        <button
+          onClick={() => setActiveTab('supervisors')}
+          className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${
+            activeTab === 'supervisors' ? 'bg-[#C5A059] text-[#12151c] shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'
+          }`}
+        >
+          👨‍💼 تقرير المشرف
+        </button>
         {isMaster && (
-          <button onClick={() => setActiveTab('vault')} className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${activeTab === 'vault' ? 'bg-blue-600 text-white shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'}`}>👑 خزينة الإدارة</button>
+          <button
+            onClick={() => setActiveTab('vault')}
+            className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${
+              activeTab === 'vault' ? 'bg-blue-600 text-white shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'
+            }`}
+          >
+            👑 خزينة الإدارة
+          </button>
         )}
       </div>
 
       <div className="bg-[#161a22] border border-[#232936] rounded-xl p-6 shadow-lg">
-        
         {/* ================= تبويب المعلمين ================= */}
         {activeTab === 'teachers' && (
           <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4">
@@ -476,20 +535,58 @@ ${reportStoppedHours || 0}`;
               <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-gray-400 mb-2">اختر المعلم</label>
-                  <select value={selectedTeacherId} onChange={(e) => setSelectedTeacherId(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-3 rounded-lg text-sm outline-none focus:border-[#C5A059]">
+                  <select
+                    value={selectedTeacherId}
+                    onChange={(e) => setSelectedTeacherId(e.target.value)}
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-3 rounded-lg text-sm outline-none focus:border-[#C5A059]"
+                  >
                     <option value="">-- اختر المعلم --</option>
-                    {teachers.map(t => <option key={t.id} value={t.id}>{t.full_name} ({t.currency})</option>)}
+                    {teachers.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.full_name} ({t.currency})
+                      </option>
+                    ))}
                   </select>
                 </div>
                 {selectedTeacher && (
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-bold text-[#C5A059] mb-2">الساعات الفعلية</label>
-                      <input type="number" step="0.5" value={workedHours} onChange={e=>setWorkedHours(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-4 py-3 rounded-lg text-sm" />
+                      <input
+                        type="number"
+                        step="0.5"
+                        value={workedHours}
+                        onChange={(e) => setWorkedHours(e.target.value)}
+                        className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-4 py-3 rounded-lg text-sm"
+                      />
                     </div>
-                    <div><label className="block text-emerald-400 text-xs font-bold mb-2">مكافأة (+)</label><input type="number" value={bonus} onChange={e=>setBonus(e.target.value)} className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-3 rounded-lg text-sm" /></div>
-                    <div><label className="block text-red-400 text-xs font-bold mb-2">خصم (-)</label><input type="number" value={deduction} onChange={e=>setDeduction(e.target.value)} className="w-full bg-[#0d1015] border border-red-900/50 text-white px-4 py-3 rounded-lg text-sm" /></div>
-                    <div><label className="block text-gray-400 text-xs font-bold mb-2">السبب (للمكافأة/الخصم)</label><input type="text" value={reason} onChange={e=>setReason(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-3 rounded-lg text-sm" /></div>
+                    <div>
+                      <label className="block text-emerald-400 text-xs font-bold mb-2">مكافأة (+)</label>
+                      <input
+                        type="number"
+                        value={bonus}
+                        onChange={(e) => setBonus(e.target.value)}
+                        className="w-full bg-[#0d1015] border border-emerald-900/50 text-white px-4 py-3 rounded-lg text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-red-400 text-xs font-bold mb-2">خصم (-)</label>
+                      <input
+                        type="number"
+                        value={deduction}
+                        onChange={(e) => setDeduction(e.target.value)}
+                        className="w-full bg-[#0d1015] border border-red-900/50 text-white px-4 py-3 rounded-lg text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-gray-400 text-xs font-bold mb-2">السبب (للمكافأة/الخصم)</label>
+                      <input
+                        type="text"
+                        value={reason}
+                        onChange={(e) => setReason(e.target.value)}
+                        className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-3 rounded-lg text-sm"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -499,16 +596,32 @@ ${reportStoppedHours || 0}`;
                   <div>
                     <h3 className="text-gray-400 text-sm font-bold mb-4">ملخص الراتب ({selectedTeacher.currency})</h3>
                     <div className="space-y-2 text-sm">
-                      <div className="flex justify-between"><span>الراتب الأساسي:</span> <span>{baseSalary.toFixed(2)}</span></div>
-                      <div className="flex justify-between text-emerald-400"><span>إضافي:</span> <span>+ {bonus || 0}</span></div>
-                      <div className="flex justify-between text-red-400"><span>خصم:</span> <span>- {deduction || 0}</span></div>
-                      <div className="border-t border-[#232936] my-2 pt-2 flex justify-between font-bold text-lg text-white"><span>الصافي:</span> <span>{netSalary.toFixed(2)} {selectedTeacher.currency}</span></div>
+                      <div className="flex justify-between">
+                        <span>الراتب الأساسي:</span> <span>{baseSalary.toFixed(2)}</span>
+                      </div>
+                      <div className="flex justify-between text-emerald-400">
+                        <span>إضافي:</span> <span>+ {bonus || 0}</span>
+                      </div>
+                      <div className="flex justify-between text-red-400">
+                        <span>خصم:</span> <span>- {deduction || 0}</span>
+                      </div>
+                      <div className="border-t border-[#232936] my-2 pt-2 flex justify-between font-bold text-lg text-white">
+                        <span>الصافي:</span> <span>{netSalary.toFixed(2)} {selectedTeacher.currency}</span>
+                      </div>
                     </div>
                   </div>
                   <div className="flex gap-2 mt-6">
-                    <button onClick={() => { navigator.clipboard.writeText(teacherMessage); showToast('تم نسخ الرسالة', 'success'); }} className="flex-1 bg-[#232936] hover:bg-[#323b4d] text-white text-sm font-bold py-3 rounded-lg">💬 رسالة واتساب</button>
-                    <button 
-                      onClick={handleSaveAndPrintTeacherPDF} 
+                    <button
+                      onClick={() => {
+                        navigator.clipboard.writeText(teacherMessage);
+                        showToast('تم نسخ الرسالة', 'success');
+                      }}
+                      className="flex-1 bg-[#232936] hover:bg-[#323b4d] text-white text-sm font-bold py-3 rounded-lg"
+                    >
+                      💬 رسالة واتساب
+                    </button>
+                    <button
+                      onClick={handleSaveAndPrintTeacherPDF}
                       disabled={isSavingPayslip}
                       className="flex-1 bg-gradient-to-r from-[#C5A059] to-[#D4AF37] text-[#12151c] text-sm font-bold py-3 rounded-lg shadow-md hover:brightness-105 transition-all"
                     >
@@ -527,55 +640,129 @@ ${reportStoppedHours || 0}`;
             <div className="space-y-4">
               <div className="flex justify-between items-center mb-4">
                 <h2 className="text-lg font-bold text-blue-400">إنشاء التقرير الشهري</h2>
-                <button onClick={handleAutoCalcSupervisor} disabled={isAutoCalculatingSup} className="text-xs bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white px-3 py-1.5 rounded-lg border border-blue-600/50 font-bold transition-colors">
+                <button
+                  onClick={handleAutoCalcSupervisor}
+                  disabled={isAutoCalculatingSup}
+                  className="text-xs bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white px-3 py-1.5 rounded-lg border border-blue-600/50 font-bold transition-colors"
+                >
                   {isAutoCalculatingSup ? 'جاري السحب...' : '🪄 سحب الساعات تلقائياً'}
                 </button>
               </div>
-              
+
               <div className="grid grid-cols-2 gap-4">
-                <div><label className="block text-xs font-bold text-gray-400 mb-2">رقم الشهر</label><input type="text" value={reportMonth} onChange={e=>setReportMonth(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm" /></div>
-                <div><label className="block text-xs font-bold text-gray-400 mb-2">ساعات تمت (الشهر الحالي)</label><input type="number" step="0.5" value={reportActualHours} onChange={e=>setReportActualHours(e.target.value)} className="w-full bg-[#0d1015] border border-blue-900/50 text-white px-3 py-2.5 rounded-lg text-sm" /></div>
-                <div><label className="block text-xs font-bold text-gray-400 mb-2">ساعات متوقعة (الشهر القادم)</label><input type="number" step="0.5" value={reportExpectedHours} onChange={e=>setReportExpectedHours(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm" /></div>
-                <div><label className="block text-xs font-bold text-emerald-400 mb-2">ساعات مضافة</label><input type="number" step="0.5" value={reportAddedHours} onChange={e=>setReportAddedHours(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm" /></div>
-                <div><label className="block text-xs font-bold text-orange-400 mb-2">ساعات متوقفة مؤقتاً</label><input type="number" step="0.5" value={reportPausedHours} onChange={e=>setReportPausedHours(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm" /></div>
-                <div><label className="block text-xs font-bold text-red-400 mb-2">ساعات متوقفة دائماً</label><input type="number" step="0.5" value={reportStoppedHours} onChange={e=>setReportStoppedHours(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm" /></div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-400 mb-2">رقم الشهر</label>
+                  <input
+                    type="text"
+                    value={reportMonth}
+                    onChange={(e) => setReportMonth(e.target.value)}
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-400 mb-2">ساعات تمت (الشهر الحالي)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={reportActualHours}
+                    onChange={(e) => setReportActualHours(e.target.value)}
+                    className="w-full bg-[#0d1015] border border-blue-900/50 text-white px-3 py-2.5 rounded-lg text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-400 mb-2">ساعات متوقعة (الشهر القادم)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={reportExpectedHours}
+                    onChange={(e) => setReportExpectedHours(e.target.value)}
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-emerald-400 mb-2">ساعات مضافة</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={reportAddedHours}
+                    onChange={(e) => setReportAddedHours(e.target.value)}
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-orange-400 mb-2">ساعات متوقفة مؤقتاً</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={reportPausedHours}
+                    onChange={(e) => setReportPausedHours(e.target.value)}
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-red-400 mb-2">ساعات متوقفة دائماً</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={reportStoppedHours}
+                    onChange={(e) => setReportStoppedHours(e.target.value)}
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm"
+                  />
+                </div>
               </div>
             </div>
-            
+
             <div>
               <label className="block text-xs font-bold text-gray-400 mb-2">معاينة التقرير الجاهز:</label>
-              <textarea readOnly value={supervisorReportText} className="w-full h-[280px] bg-[#0d1015] border border-[#232936] rounded-lg p-4 text-white text-sm outline-none resize-none" dir="rtl" />
-              <button onClick={() => { navigator.clipboard.writeText(supervisorReportText); showToast('تم نسخ التقرير!', 'success'); }} className="w-full mt-3 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 font-bold py-3 rounded-lg text-sm transition-colors">
+              <textarea
+                readOnly
+                value={supervisorReportText}
+                className="w-full h-[280px] bg-[#0d1015] border border-[#232936] rounded-lg p-4 text-white text-sm outline-none resize-none"
+                dir="rtl"
+              />
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(supervisorReportText);
+                  showToast('تم نسخ التقرير!', 'success');
+                }}
+                className="w-full mt-3 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/50 font-bold py-3 rounded-lg text-sm transition-colors"
+              >
                 📋 نسخ التقرير
               </button>
             </div>
           </div>
         )}
 
-        {/* ================= تبويب الخزينة وسعر الصرف والمصروفات ================= */}
+        {/* ================= تبويب الخزينة وسعر الصرف والمصروفات (للمدير فقط) ================= */}
         {activeTab === 'vault' && isMaster && (
           <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-[#232936] pb-4">
               <h2 className="text-lg font-bold text-blue-400">خزينة الإدارة الكبرى ومحول العملات 👑</h2>
-              
+
               <div className="flex flex-wrap items-center gap-2">
                 <div className="flex bg-[#0d1015] p-1 rounded-lg border border-[#232936]">
                   {[
                     { id: 'month', label: 'هذا الشهر' },
                     { id: '3months', label: 'آخر 3 أشهر' },
                     { id: '6months', label: 'آخر 6 أشهر' },
-                    { id: 'all', label: 'الكل' }
-                  ].map(f => (
-                    <button 
-                      key={f.id} 
+                    { id: 'all', label: 'الكل' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
                       onClick={() => setVaultTimeFilter(f.id)}
-                      className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors ${vaultTimeFilter === f.id ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-white'}`}
+                      className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors ${
+                        vaultTimeFilter === f.id ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-white'
+                      }`}
                     >
                       {f.label}
                     </button>
                   ))}
                 </div>
-                <button onClick={() => fetchVaultData()} disabled={vaultLoading} className="text-xs bg-blue-900/40 text-blue-400 px-3 py-2 rounded-lg hover:bg-blue-600 hover:text-white transition-colors border border-blue-900/50 font-bold">
+                <button
+                  onClick={() => fetchVaultData()}
+                  disabled={vaultLoading}
+                  className="text-xs bg-blue-900/40 text-blue-400 px-3 py-2 rounded-lg hover:bg-blue-600 hover:text-white transition-colors border border-blue-900/50 font-bold"
+                >
                   🔄
                 </button>
               </div>
@@ -638,12 +825,17 @@ ${reportStoppedHours || 0}`;
               </div>
             </div>
 
-            {/* رواتب المشرفين والمصروفات التشغيلية المؤرشفة */}
+            {/* رواتب المشرفين والمصروفات التشغيلية */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="bg-[#0d1015] border border-[#232936] p-6 rounded-xl flex flex-col justify-between">
                 <div>
                   <label className="block text-[#9BA5B5] text-xs font-bold mb-3">إجمالي رواتب المشرفين الثابتة (- $ USD)</label>
-                  <input type="number" value={supervisorsCostUSD} onChange={e=>setSupervisorsCostUSD(e.target.value)} className="w-full bg-transparent border-b-2 border-[#232936] text-white text-2xl font-bold px-2 py-1 outline-none focus:border-[#C5A059] transition-colors" />
+                  <input
+                    type="number"
+                    value={supervisorsCostUSD}
+                    onChange={(e) => setSupervisorsCostUSD(e.target.value)}
+                    className="w-full bg-transparent border-b-2 border-[#232936] text-white text-2xl font-bold px-2 py-1 outline-none focus:border-[#C5A059] transition-colors"
+                  />
                 </div>
               </div>
 
@@ -651,14 +843,16 @@ ${reportStoppedHours || 0}`;
                 <div>
                   <div className="flex justify-between items-center mb-2">
                     <label className="block text-red-400 text-xs font-bold">المصروفات التشغيلية (من قاعدة البيانات)</label>
-                    <button 
+                    <button
                       onClick={() => setShowAddExpenseModal(true)}
                       className="text-xs bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white border border-red-600/40 px-2.5 py-1 rounded font-bold transition-colors"
                     >
                       + إضافة مصروف
                     </button>
                   </div>
-                  <div className="text-2xl font-bold text-white">${recordedExpensesUSD.toFixed(2)} <span className="text-xs text-gray-500">USD</span></div>
+                  <div className="text-2xl font-bold text-white">
+                    ${recordedExpensesUSD.toFixed(2)} <span className="text-xs text-gray-500">USD</span>
+                  </div>
                   <div className="text-[11px] text-gray-400 mt-1">
                     ما يعادل: {(recordedExpensesUSD * exchangeRate).toLocaleString('ar-EG', { maximumFractionDigits: 1 })} ج.م
                   </div>
@@ -682,12 +876,14 @@ ${reportStoppedHours || 0}`;
               </div>
             </div>
 
-            <button onClick={generateVaultPDF} className="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold py-4 rounded-xl transition-colors shadow-lg flex items-center justify-center gap-2">
+            <button
+              onClick={generateVaultPDF}
+              className="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold py-4 rounded-xl transition-colors shadow-lg flex items-center justify-center gap-2"
+            >
               <span className="text-xl">🧾</span> استخراج التقرير المالي للإدارة العليا (PDF)
             </button>
           </div>
         )}
-
       </div>
 
       {/* نافذة تسجيل مصروف جديد */}
@@ -700,34 +896,34 @@ ${reportStoppedHours || 0}`;
             <form onSubmit={handleAddExpense} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-gray-400 mb-2">بند المصروف</label>
-                <input 
-                  type="text" 
-                  value={expenseTitle} 
-                  onChange={e => setExpenseTitle(e.target.value)} 
-                  placeholder="مثال: اشتراك زووم، إعلانات فيسبوك..." 
-                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500" 
-                  required 
+                <input
+                  type="text"
+                  value={expenseTitle}
+                  onChange={(e) => setExpenseTitle(e.target.value)}
+                  placeholder="مثال: اشتراك زووم، إعلانات فيسبوك..."
+                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500"
+                  required
                 />
               </div>
               <div className="flex gap-4">
                 <div className="w-1/2">
                   <label className="block text-xs font-bold text-gray-400 mb-2">المبلغ</label>
-                  <input 
-                    type="number" 
-                    step="0.1" 
-                    value={expenseAmount} 
-                    onChange={e => setExpenseAmount(e.target.value)} 
-                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500" 
-                    dir="ltr" 
-                    required 
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={expenseAmount}
+                    onChange={(e) => setExpenseAmount(e.target.value)}
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500"
+                    dir="ltr"
+                    required
                   />
                 </div>
                 <div className="w-1/2">
                   <label className="block text-xs font-bold text-gray-400 mb-2">العملة</label>
-                  <select 
-                    value={expenseCurrency} 
-                    onChange={e => setExpenseCurrency(e.target.value)} 
-                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500" 
+                  <select
+                    value={expenseCurrency}
+                    onChange={(e) => setExpenseCurrency(e.target.value)}
+                    className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500"
                     dir="ltr"
                   >
                     <option value="USD">USD ($)</option>
@@ -737,25 +933,25 @@ ${reportStoppedHours || 0}`;
               </div>
               <div>
                 <label className="block text-xs font-bold text-gray-400 mb-2">تاريخ المصروف</label>
-                <input 
-                  type="date" 
-                  value={expenseDate} 
-                  onChange={e => setExpenseDate(e.target.value)} 
-                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500" 
-                  required 
+                <input
+                  type="date"
+                  value={expenseDate}
+                  onChange={(e) => setExpenseDate(e.target.value)}
+                  className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-red-500"
+                  required
                 />
               </div>
               <div className="flex gap-3 pt-2">
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   disabled={isAddingExpense}
                   className="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 rounded-lg text-sm"
                 >
                   {isAddingExpense ? 'جاري الحفظ...' : 'حفظ المصروف 💾'}
                 </button>
-                <button 
-                  type="button" 
-                  onClick={() => setShowAddExpenseModal(false)} 
+                <button
+                  type="button"
+                  onClick={() => setShowAddExpenseModal(false)}
                   className="flex-1 bg-gray-800 hover:bg-gray-700 text-white font-bold py-2.5 rounded-lg text-sm"
                 >
                   إلغاء
@@ -765,7 +961,6 @@ ${reportStoppedHours || 0}`;
           </div>
         </div>
       )}
-
     </div>
   );
 }
