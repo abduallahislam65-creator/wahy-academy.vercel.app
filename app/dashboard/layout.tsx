@@ -1,8 +1,7 @@
-// المسار: app/dashboard/layout.tsx
 "use client";
 
-import { useEffect, useState } from 'react';
-import { createBrowserClient } from '@supabase/ssr'; // التعديل الأمني
+import { useEffect, useState, useMemo } from 'react';
+import { createBrowserClient } from '@supabase/ssr';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
 
@@ -17,7 +16,6 @@ const BellIcon = () => (
 );
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  // التعديل الأمني: استخدام useState مع createBrowserClient
   const [supabase] = useState(() => createBrowserClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
@@ -26,16 +24,33 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter();
   const pathname = usePathname();
   const [currentUser, setCurrentUser] = useState<string>('جاري التحميل...');
+  const [currentUserId, setCurrentUserId] = useState<string>('');
   const [isMaster, setIsMaster] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  
-  const [todayTrials, setTodayTrials] = useState<any[]>([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
+  // States للإشعارات المركزية
+  const [todayTrials, setTodayTrials] = useState<any[]>([]);
+  const [overdueTrials, setOverdueTrials] = useState<any[]>([]);
+  const [dueSubscriptions, setDueSubscriptions] = useState<any[]>([]);
+  const [conflicts, setConflicts] = useState<string[]>([]);
+
   useEffect(() => {
-    checkUser();
+    checkUser().then((userObj) => {
+      if (userObj) fetchNotifications(userObj.id, userObj.isMaster);
+    });
     requestNotificationPermission();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    const interval = setInterval(() => {
+      fetchNotifications(currentUserId, isMaster);
+    }, 60 * 1000);
+    return () => clearInterval(interval);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUserId, isMaster]);
 
   const requestNotificationPermission = async () => {
     if ('Notification' in window && Notification.permission !== 'granted' && Notification.permission !== 'denied') {
@@ -43,14 +58,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     }
   };
 
-  useEffect(() => {
-    fetchTodayAlerts();
-    const interval = setInterval(() => {
-      fetchTodayAlerts();
-    }, 60 * 1000);
-    return () => clearInterval(interval);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const checkUser = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      window.location.replace('/login');
+      return null;
+    }
+    const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', user.id).single();
+    const masterStatus = profile?.role === 'master' || profile?.role === 'admin';
+    
+    setIsMaster(masterStatus);
+    setCurrentUser(profile?.full_name || 'موظف');
+    setCurrentUserId(user.id);
+    return { id: user.id, isMaster: masterStatus };
+  };
 
   const getCairoDateStr = () => {
     const parts = new Intl.DateTimeFormat('en-US', {
@@ -73,19 +94,85 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return hourNormalized * 60 + cMin;
   };
 
-  const fetchTodayAlerts = async () => {
+  const fetchNotifications = async (userId: string, masterStatus: boolean) => {
     const todayStr = getCairoDateStr();
-    const { data } = await supabase
+    
+    // 1. جلب الترايلات وتطبيق عزل البيانات (RBAC)
+    let trialsQuery = supabase
       .from('trials')
-      .select('id, student_name, local_time, teachers(full_name)')
-      .eq('trial_date', todayStr)
+      .select('id, student_name, trial_date, local_time, teacher_id, status, teachers(full_name)')
       .eq('status', 'pending')
       .eq('is_deleted', false);
+    
+    if (!masterStatus) trialsQuery = trialsQuery.eq('supervisor_id', userId);
+    
+    const { data: trialsData } = await trialsQuery;
+
+    // 2. جلب الطلاب النشطين وتطبيق عزل البيانات (RBAC)
+    let studentsQuery = supabase
+      .from('students')
+      .select('id, student_name, subscription_date, created_at, teachers(full_name)')
+      .eq('status', 'active')
+      .eq('is_deleted', false);
       
-    if (data) {
-      setTodayTrials(data);
-      checkAlarms(data);
+    if (!masterStatus) studentsQuery = studentsQuery.eq('supervisor_id', userId);
+
+    const { data: studentsData } = await studentsQuery;
+
+    // --- معالجة الترايلات ---
+    let tToday: any[] = [];
+    let tOverdue: any[] = [];
+    let conflictNames: string[] = [];
+
+    if (trialsData) {
+      tOverdue = trialsData.filter(t => t.trial_date < todayStr);
+      tToday = trialsData.filter(t => t.trial_date === todayStr);
+
+      const timeSlots: { [key: string]: number } = {};
+      tToday.forEach(t => {
+        const key = `${t.teacher_id}_${t.local_time || t.localTime}`;
+        if (t.local_time || t.localTime) {
+          timeSlots[key] = (timeSlots[key] || 0) + 1;
+          if (timeSlots[key] > 1 && t.teachers?.full_name && !conflictNames.includes(t.teachers.full_name)) {
+            conflictNames.push(t.teachers.full_name);
+          }
+        }
+      });
+      checkAlarms(tToday);
     }
+
+    // --- معالجة الاشتراكات (الرادار) ---
+    let sDue: any[] = [];
+    if (studentsData) {
+      studentsData.forEach(student => {
+        const checkDate = student.subscription_date || student.created_at?.split('T')[0];
+        if (checkDate) {
+          const nextRenewal = new Date(checkDate);
+          nextRenewal.setDate(nextRenewal.getDate() + 30);
+          
+          const currentDate = new Date();
+          currentDate.setHours(0,0,0,0);
+          nextRenewal.setHours(0,0,0,0);
+          
+          const diffTime = nextRenewal.getTime() - currentDate.getTime();
+          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+          
+          if (diffDays <= 5) {
+            sDue.push({ 
+              ...student, 
+              diffDays, 
+              nextRenewalStr: nextRenewal.toLocaleDateString('en-GB') 
+            });
+          }
+        }
+      });
+      sDue.sort((a, b) => a.diffDays - b.diffDays);
+    }
+
+    setTodayTrials(tToday);
+    setOverdueTrials(tOverdue);
+    setConflicts(conflictNames);
+    setDueSubscriptions(sDue);
   };
 
   const checkAlarms = (trials: any[]) => {
@@ -130,26 +217,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return `${hour}:${minute} ${ampm}`;
   };
 
-  const checkUser = async () => {
-    // التعديل الأمني: استخدام getUser بدلاً من getSession لقراءة الكوكيز بشكل صحيح
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) {
-      window.location.replace('/login');
-      return;
-    }
-    const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', user.id).single();
-    if (profile) {
-      setIsMaster(profile.role === 'master' || profile.role === 'admin');
-      setCurrentUser(profile.full_name || 'موظف');
-    }
-  };
-
   const handleLogout = async () => {
     await supabase.auth.signOut();
     window.location.replace('/login');
   };
 
-  // ترتيبك الأصلي للروابط بالضبط
   const navLinks = [
     { name: 'الرئيسية', href: '/dashboard', icon: '🏠' },
     { name: 'إدارة الطلاب', href: '/dashboard/students', icon: '🎓' },
@@ -160,6 +232,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { name: 'الماليات والرواتب', href: '/dashboard/finances', icon: '💰' },
   ];
 
+  const totalImportantAlerts = overdueTrials.length + conflicts.length + dueSubscriptions.length;
+
   return (
     <>
       <style dangerouslySetInnerHTML={{__html: `
@@ -169,6 +243,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         ::-webkit-scrollbar-track { background: #12151c; }
         ::-webkit-scrollbar-thumb { background: #232936; border-radius: 3px; }
         ::-webkit-scrollbar-thumb:hover { background: #C5A059; }
+        @keyframes alert-pulse { 0% { box-shadow: 0 0 0 0 rgba(239,68,68,0.4); } 70% { box-shadow: 0 0 0 6px rgba(239,68,68,0); } 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0); } }
+        .badge-pulse { animation: alert-pulse 2s infinite; }
       `}} />
 
       <div className="min-h-screen bg-[#12151c] font-cairo text-white flex overflow-hidden" dir="rtl">
@@ -222,8 +298,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                   className={`relative p-2 transition-colors rounded-full border shadow-sm ${isNotificationsOpen ? 'bg-[#232936] text-white border-[#C5A059]/50' : 'bg-[#1b212b] text-gray-400 hover:text-white border-[#232936]'}`}
                 >
                   <BellIcon />
-                  {todayTrials.length > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-red-500 text-white text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-[#161a22] px-1">
+                  {totalImportantAlerts > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-red-500 text-white text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-[#161a22] px-1 badge-pulse">
+                      {totalImportantAlerts}
+                    </span>
+                  )}
+                  {totalImportantAlerts === 0 && todayTrials.length > 0 && (
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] bg-blue-500 text-white text-[10px] font-bold flex items-center justify-center rounded-full border-2 border-[#161a22] px-1">
                       {todayTrials.length}
                     </span>
                   )}
@@ -232,29 +313,62 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 {isNotificationsOpen && (
                   <>
                     <div className="fixed inset-0 z-40" onClick={() => setIsNotificationsOpen(false)}></div>
-                    <div className="absolute top-full left-0 mt-3 w-72 bg-[#1b212b] border border-[#232936] rounded-xl shadow-[0_10px_40px_rgba(0,0,0,0.5)] z-50 overflow-hidden animate-in fade-in slide-in-from-top-4">
+                    <div className="absolute top-full left-0 mt-3 w-80 sm:w-96 bg-[#1b212b] border border-[#232936] rounded-xl shadow-[0_10px_40px_rgba(0,0,0,0.5)] z-50 overflow-hidden animate-in fade-in slide-in-from-top-4">
+                      
                       <div className="p-3 border-b border-[#232936] bg-[#161a22] flex justify-between items-center">
-                        <h3 className="font-bold text-sm text-gray-200">مهام اليوم ⚡</h3>
-                        <span className="text-xs bg-[#232936] px-2 py-1 rounded text-gray-400">{todayTrials.length} ترايل</span>
+                        <h3 className="font-bold text-sm text-gray-200">الإشعارات والتنبيهات 🔔</h3>
+                        <span className={`text-xs px-2 py-1 rounded font-bold border ${totalImportantAlerts > 0 ? 'bg-red-500/20 text-red-400 border-red-500/30' : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'}`}>
+                          {totalImportantAlerts} مهام حرجة
+                        </span>
                       </div>
-                      <div className="max-h-80 overflow-y-auto">
-                        {todayTrials.length > 0 ? (
-                          todayTrials.map((trial) => (
-                            <Link key={trial.id} href="/dashboard/trials" onClick={() => setIsNotificationsOpen(false)} className="block p-3 border-b border-[#232936] hover:bg-[#232936]/50 transition-colors">
-                              <div className="flex items-center gap-2 mb-1">
-                                <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse"></span>
-                                <span className="text-sm font-bold text-white truncate">{trial.student_name}</span>
-                              </div>
-                              <div className="text-xs text-gray-400 mr-4">
-                                المعلم: <span className="text-[#C5A059]">{trial.teachers?.full_name || 'غير محدد'}</span>
-                                <br/>
-                                الموعد: {formatToAMPM(trial.local_time)}
-                              </div>
-                            </Link>
-                          ))
-                        ) : (
-                          <div className="p-6 text-center text-sm text-gray-500 font-bold">
-                            لا توجد ترايلات معلقة اليوم 🎉
+                      
+                      <div className="max-h-[70vh] overflow-y-auto p-2 space-y-2">
+                        
+                        {conflicts.length > 0 && (
+                          <div className="bg-red-900/20 border border-red-900/50 p-3 rounded-lg">
+                            <h4 className="text-red-400 font-bold text-xs mb-1 flex items-center gap-1"><span>⚠️</span> تضارب مواعيد!</h4>
+                            <p className="text-[11px] text-gray-300 mb-2">تضارب لدى: {conflicts.join('، ')}</p>
+                            <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] bg-red-600/30 hover:bg-red-600 text-white px-2 py-1 rounded transition-colors inline-block font-bold">حل المشكلة في الجدول</Link>
+                          </div>
+                        )}
+
+                        {overdueTrials.length > 0 && (
+                          <div className="bg-orange-900/20 border border-orange-900/50 p-3 rounded-lg">
+                            <h4 className="text-orange-400 font-bold text-xs mb-1 flex items-center gap-1"><span>🚨</span> {overdueTrials.length} ترايلات فائتة</h4>
+                            <p className="text-[11px] text-gray-300 mb-2">ترايلات مضى موعدها ولم يُسجل لها نجاح أو فشل.</p>
+                            <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] bg-orange-600/30 hover:bg-orange-600 text-white px-2 py-1 rounded transition-colors inline-block font-bold">الذهاب للإغلاق</Link>
+                          </div>
+                        )}
+
+                        {dueSubscriptions.length > 0 && (
+                          <div className="bg-[#C5A059]/10 border border-[#C5A059]/30 p-3 rounded-lg">
+                            <h4 className="text-[#C5A059] font-bold text-xs mb-1 flex items-center gap-1"><span>💰</span> {dueSubscriptions.length} اشتراكات مستحقة</h4>
+                            <p className="text-[11px] text-gray-300 mb-2">طلاب اقترب أو حان موعد تجديد اشتراكهم.</p>
+                            <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] bg-[#C5A059]/30 hover:bg-[#C5A059] text-white px-2 py-1 rounded transition-colors inline-block font-bold">إدارة الاشتراكات</Link>
+                          </div>
+                        )}
+
+                        {todayTrials.length > 0 && (
+                          <div className="bg-[#232936]/50 border border-[#232936] p-3 rounded-lg mt-2">
+                            <h4 className="text-blue-400 font-bold text-xs mb-2 flex items-center gap-1"><span>⚡</span> حصص اليوم ({todayTrials.length})</h4>
+                            <div className="space-y-2">
+                              {todayTrials.map(t => (
+                                <Link key={t.id} href="/dashboard/trials" onClick={() => setIsNotificationsOpen(false)} className="block bg-[#161a22] p-2 rounded border border-[#232936] hover:border-blue-500/50 transition-colors">
+                                  <div className="flex justify-between items-center mb-1">
+                                    <span className="text-[11px] font-bold text-white truncate max-w-[120px]">{t.student_name}</span>
+                                    <span className="text-[10px] text-[#C5A059]">{formatToAMPM(t.local_time)}</span>
+                                  </div>
+                                  <div className="text-[9px] text-gray-400">مع: {t.teachers?.full_name || 'غير محدد'}</div>
+                                </Link>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {totalImportantAlerts === 0 && todayTrials.length === 0 && (
+                          <div className="p-6 text-center text-sm text-gray-500 font-bold flex flex-col items-center gap-2">
+                            <span className="text-3xl">🎉</span>
+                            الرادار نظيف! لا توجد تنبيهات.
                           </div>
                         )}
                       </div>
