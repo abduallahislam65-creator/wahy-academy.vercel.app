@@ -4,6 +4,7 @@ import { useEffect, useState, useMemo } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
 import { useRouter, usePathname } from 'next/navigation';
 import Link from 'next/link';
+import OneSignalInit from '@/components/OneSignalInit';
 
 const MenuIcon = () => (
   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
@@ -105,7 +106,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const fetchNotifications = async (userId: string, masterStatus: boolean) => {
     const todayStr = getCairoDateStr();
     
-    // قاموس المشرفين (للمدير فقط) لمعرفة من المسؤول عن الترايل/الطالب
     let supervisorsMap: Record<string, string> = {};
     if (masterStatus) {
       const { data: profs } = await supabase.from('profiles').select('id, full_name');
@@ -114,7 +114,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       }
     }
     
-    // 1. جلب الترايلات وتطبيق عزل البيانات (RBAC)
     let trialsQuery = supabase
       .from('trials')
       .select('id, student_name, trial_date, local_time, teacher_id, supervisor_id, status, teachers(full_name)')
@@ -125,7 +124,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     
     const { data: trialsData } = await trialsQuery;
 
-    // 2. جلب الطلاب النشطين وتطبيق عزل البيانات (RBAC)
     let studentsQuery = supabase
       .from('students')
       .select('id, student_name, subscription_date, created_at, supervisor_id, teachers(full_name)')
@@ -136,13 +134,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
     const { data: studentsData } = await studentsQuery;
 
-    // --- معالجة الترايلات ---
     let tToday: any[] = [];
     let tOverdue: any[] = [];
     let conflictNames: string[] = [];
 
     if (trialsData) {
-      // إرفاق اسم المشرف
       const enrichedTrials = trialsData.map(t => ({
         ...t,
         supervisorName: masterStatus ? (supervisorsMap[t.supervisor_id] || 'غير محدد') : ''
@@ -164,7 +160,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       checkAlarms(tToday);
     }
 
-    // --- معالجة الاشتراكات (الرادار) ---
     let sDue: any[] = [];
     if (studentsData) {
       studentsData.forEach(student => {
@@ -264,7 +259,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { name: 'الماليات والرواتب', href: '/dashboard/finances', icon: '💰' },
   ];
 
-  // تصفية الإشعارات بناءً على قائمة التجاهل للحصول على العدد الحقيقي المعروض
   const visibleConflicts = conflicts.filter(c => !dismissedAlerts.includes(`conflict_${c}`));
   const visibleOverdue = overdueTrials.filter(t => !dismissedAlerts.includes(`overdue_${t.id}`));
   const visibleSubs = dueSubscriptions.filter(s => !dismissedAlerts.includes(`sub_${s.id}`));
@@ -285,13 +279,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         .badge-pulse { animation: alert-pulse 2s infinite; }
       `}} />
 
+      {/* تفعيل خدمة إشعارات OneSignal في الخلفية */}
+      <OneSignalInit userId={currentUserId || undefined} />
+
       <div className="min-h-screen bg-[#12151c] font-cairo text-white flex overflow-hidden" dir="rtl">
         
         <aside className="w-64 bg-[#161a22] border-l border-[#232936] hidden md:flex flex-col justify-between shrink-0 h-screen z-20">
           <div>
             <div className="p-6 border-b border-[#232936] flex items-center gap-3">
               <img src="/Logo.png" alt="Wahy" className="w-10 h-10 object-contain" />
-              <h2 className="text-xl font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">أكاديمية وحي</h2>
+              <h2 className="text-xl font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">Wahy Academy</h2>
             </div>
             <nav className="p-4 space-y-2">
               {navLinks.map((link) => {
@@ -361,8 +358,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                       </div>
                       
                       <div className="max-h-[70vh] overflow-y-auto p-2 space-y-2">
-                        
-                        {/* تضارب المواعيد */}
                         {visibleConflicts.map(c => (
                           <div key={`conflict_${c}`} className="bg-red-900/10 border border-red-900/30 p-3 rounded-lg flex justify-between items-start hover:border-red-500/50 transition-colors group">
                             <div>
@@ -374,7 +369,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                           </div>
                         ))}
 
-                        {/* الترايلات الفائتة المفصلة */}
                         {visibleOverdue.map(t => (
                           <div key={`overdue_${t.id}`} className="bg-orange-900/10 border border-orange-900/30 p-3 rounded-lg flex justify-between items-start hover:border-orange-500/50 transition-colors group">
                             <div className="flex-1 pr-2">
@@ -389,7 +383,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                           </div>
                         ))}
 
-                        {/* الاشتراكات المستحقة المفصلة */}
                         {visibleSubs.map(s => (
                           <div key={`sub_${s.id}`} className="bg-[#C5A059]/5 border border-[#C5A059]/20 p-3 rounded-lg flex justify-between items-start hover:border-[#C5A059]/50 transition-colors group">
                             <div className="flex-1 pr-2">
@@ -408,7 +401,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                           </div>
                         ))}
 
-                        {/* حصص اليوم المفصلة */}
                         {visibleToday.length > 0 && (
                           <div className="bg-[#232936]/30 border border-[#232936] p-2 rounded-lg mt-2">
                             <h4 className="text-blue-400 font-bold text-xs mb-2 flex items-center gap-1 px-1"><span>⚡</span> حصص اليوم ({visibleToday.length})</h4>
@@ -455,7 +447,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             <div className="p-5 border-b border-[#232936] flex justify-between items-center bg-[#0d1015]">
               <div className="flex items-center gap-2">
                 <img src="/Logo.png" alt="Wahy" className="w-8 h-8 object-contain" />
-                <h2 className="text-lg font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">أكاديمية وحي</h2>
+                <h2 className="text-lg font-bold bg-gradient-to-r from-[#C5A059] to-[#F3E5AB] text-transparent bg-clip-text">Wahy Academy</h2>
               </div>
               <button onClick={() => setIsMobileMenuOpen(false)} className="text-gray-400 hover:text-white bg-[#1b212b] p-1.5 rounded-lg border border-[#232936] transition-colors">
                 <CloseIcon />
