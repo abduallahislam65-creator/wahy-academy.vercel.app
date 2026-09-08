@@ -11,7 +11,10 @@ export default function Analytics() {
     )
   );
 
+  const [currentUserId, setCurrentUserId] = useState<string>('');
   const [isMaster, setIsMaster] = useState(false);
+  const [supervisorsList, setSupervisorsList] = useState<any[]>([]);
+  const [selectedSupFilter, setSelectedSupFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
 
   // إعدادات الطي (Collapsible States)
@@ -34,10 +37,10 @@ export default function Analytics() {
   };
 
   // داتا الأكاديمية
-  const [trials, setTrials] = useState<any[]>([]);
-  const [teachers, setTeachers] = useState<any[]>([]);
+  const [rawTrials, setRawTrials] = useState<any[]>([]);
+  const [rawTeachers, setRawTeachers] = useState<any[]>([]);
+  const [rawStudents, setRawStudents] = useState<any[]>([]);
   const [supervisors, setSupervisors] = useState<any[]>([]);
-  const [students, setStudents] = useState<any[]>([]);
 
   // الفلاتر
   const [timeFilter, setTimeFilter] = useState('all');
@@ -46,24 +49,30 @@ export default function Analytics() {
   useEffect(() => {
     fetchData();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeFilter]);
+  }, [timeFilter, selectedSupFilter]);
 
   const fetchData = async () => {
     setLoading(true);
 
     const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', user.id)
-        .single();
+    if (!user) return;
 
-      if (profile) {
-        const userRole = (profile.role || '').toLowerCase().trim();
-        if (userRole === 'master' || userRole === 'admin') {
-          setIsMaster(true);
-        }
+    setCurrentUserId(user.id);
+    const { data: profile } = await supabase
+      .from('profiles')
+      .select('role, full_name')
+      .eq('id', user.id)
+      .single();
+
+    const userRole = (profile?.role || '').toLowerCase().trim();
+    const masterStatus = userRole === 'master' || userRole === 'admin';
+    setIsMaster(masterStatus);
+
+    if (masterStatus) {
+      const { data: sups } = await supabase.from('profiles').select('id, full_name, role').in('role', ['supervisor', 'master', 'admin']);
+      if (sups) {
+        setSupervisorsList(sups);
+        setSupervisors(sups);
       }
     }
 
@@ -73,25 +82,45 @@ export default function Analytics() {
     else if (timeFilter === '6months') startDate.setMonth(startDate.getMonth() - 6);
     else startDate = new Date('2000-01-01');
 
-    const [trialsRes, teachersRes, studentsRes, profilesRes] = await Promise.all([
-      supabase.from('trials').select('*').gte('created_at', startDate.toISOString()).eq('is_deleted', false),
-      supabase.from('teachers').select('*').eq('is_deleted', false),
-      supabase.from('students').select('*').gte('created_at', startDate.toISOString()).eq('is_deleted', false),
-      supabase.from('profiles').select('id, full_name, role')
-    ]);
+    let trialsQuery = supabase.from('trials').select('*, supervisor_id').gte('created_at', startDate.toISOString()).eq('is_deleted', false);
+    let teachersQuery = supabase.from('teachers').select('*, supervisor_id').eq('is_deleted', false);
+    let studentsQuery = supabase.from('students').select('*, supervisor_id').gte('created_at', startDate.toISOString()).eq('is_deleted', false);
 
-    if (trialsRes.data) setTrials(trialsRes.data);
-    if (teachersRes.data) setTeachers(teachersRes.data);
-    if (studentsRes.data) setStudents(studentsRes.data);
-    if (profilesRes.data) {
-      const supsOnly = profilesRes.data.filter(
-        p => (p.role || '').toLowerCase() === 'supervisor' || (p.role || '').toLowerCase() === 'master'
-      );
-      setSupervisors(supsOnly);
+    if (!masterStatus) {
+      trialsQuery = trialsQuery.eq('supervisor_id', user.id);
+      teachersQuery = teachersQuery.eq('supervisor_id', user.id);
+      studentsQuery = studentsQuery.eq('supervisor_id', user.id);
     }
+
+    const [trialsRes, teachersRes, studentsRes] = await Promise.all([trialsQuery, teachersQuery, studentsQuery]);
+
+    if (trialsRes.data) setRawTrials(trialsRes.data);
+    if (teachersRes.data) setRawTeachers(teachersRes.data);
+    if (studentsRes.data) setRawStudents(studentsRes.data);
 
     setLoading(false);
   };
+
+  const trials = useMemo(() => {
+    if (isMaster && selectedSupFilter !== 'all') {
+      return rawTrials.filter(t => t.supervisor_id === selectedSupFilter);
+    }
+    return rawTrials;
+  }, [rawTrials, isMaster, selectedSupFilter]);
+
+  const teachers = useMemo(() => {
+    if (isMaster && selectedSupFilter !== 'all') {
+      return rawTeachers.filter(t => t.supervisor_id === selectedSupFilter);
+    }
+    return rawTeachers;
+  }, [rawTeachers, isMaster, selectedSupFilter]);
+
+  const students = useMemo(() => {
+    if (isMaster && selectedSupFilter !== 'all') {
+      return rawStudents.filter(s => s.supervisor_id === selectedSupFilter);
+    }
+    return rawStudents;
+  }, [rawStudents, isMaster, selectedSupFilter]);
 
   const globalStats = useMemo(() => {
     const activeSt = students.filter(s => s.status === 'active').length;
@@ -143,13 +172,31 @@ export default function Analytics() {
 
   return (
     <div className="space-y-6 pb-24 animate-in fade-in slide-in-from-bottom-4">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-[#232936] pb-4">
+      
+      {/* شريط العنوان والفلتر التنفيذي للمدير */}
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-[#161a22] border border-[#232936] p-4 rounded-xl shadow-sm">
         <div>
-          <h1 className="text-2xl font-bold text-gray-200">📊 لوحة الأداء والتحليلات (KPIs)</h1>
-          <p className="text-sm text-gray-400 mt-1">متابعة دقيقة لمعدلات تحويل الترايلات وتقييم الأداء</p>
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-200">📊 لوحة الأداء والتحليلات (KPIs)</h1>
+          <p className="text-xs sm:text-sm text-gray-400 mt-1">متابعة دقيقة لمعدلات تحويل الترايلات وتقييم الأداء العام</p>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-3">
+        <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+          {isMaster && (
+            <div className="flex items-center gap-2 bg-[#0d1015] border border-[#232936] px-3 py-1.5 rounded-lg">
+              <span className="text-xs font-bold text-[#C5A059]">عرض بيانات المشرف:</span>
+              <select
+                value={selectedSupFilter}
+                onChange={(e) => setSelectedSupFilter(e.target.value)}
+                className="bg-[#0d1015] text-white text-xs font-bold outline-none cursor-pointer border border-[#232936] rounded px-2 py-1"
+              >
+                <option value="all" className="bg-[#161a22] text-white">كل المشرفين (رؤية شاملة)</option>
+                {supervisorsList.map(sup => (
+                  <option key={sup.id} value={sup.id} className="bg-[#161a22] text-white">{sup.full_name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="flex gap-2">
             <button onClick={() => toggleAllSections(true)} className="bg-[#232936] hover:bg-[#323b4d] text-gray-300 px-3 py-2 rounded-lg text-xs font-bold transition-colors">
               إظهار الكل
@@ -158,22 +205,26 @@ export default function Analytics() {
               طي الكل
             </button>
           </div>
-          <div className="flex bg-[#1b212b] p-1 rounded-lg border border-[#232936]">
-            {[
-              { id: 'month', label: 'هذا الشهر' },
-              { id: '3months', label: 'آخر 3 أشهر' },
-              { id: '6months', label: 'آخر 6 أشهر' },
-              { id: 'all', label: 'كل الوقت' }
-            ].map(f => (
-              <button
-                key={f.id}
-                onClick={() => setTimeFilter(f.id)}
-                className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors ${timeFilter === f.id ? 'bg-[#C5A059] text-[#12151c]' : 'text-gray-400 hover:text-white'}`}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>
+        </div>
+      </div>
+
+      {/* فلاتر الفترات الزمنية */}
+      <div className="flex justify-end">
+        <div className="flex bg-[#161a22] p-1 rounded-lg border border-[#232936]">
+          {[
+            { id: 'month', label: 'هذا الشهر' },
+            { id: '3months', label: 'آخر 3 أشهر' },
+            { id: '6months', label: 'آخر 6 أشهر' },
+            { id: 'all', label: 'كل الوقت' }
+          ].map(f => (
+            <button
+              key={f.id}
+              onClick={() => setTimeFilter(f.id)}
+              className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors ${timeFilter === f.id ? 'bg-[#C5A059] text-[#12151c]' : 'text-gray-400 hover:text-white'}`}
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
       </div>
 
