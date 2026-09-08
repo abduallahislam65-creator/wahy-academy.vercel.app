@@ -58,7 +58,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       fetchNotifications(currentUserId, isMaster);
     }, 60 * 1000);
     return () => clearInterval(interval);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // eslint-disable-next-line react-hooks/exhaustive-de
   }, [currentUserId, isMaster]);
 
   const requestNotificationPermission = async () => {
