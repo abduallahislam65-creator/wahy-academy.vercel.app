@@ -8,14 +8,9 @@
     "start": "next start",
     "lint": "eslint"
   },
-<<<<<<< HEAD
   "dependencies": {
     "@sentry/nextjs": "^10.73.0",
     "@supabase/ssr": "^0.12.6",
-=======
-"dependencies": {
-    "@supabase/ssr": "^0.3.0",
->>>>>>> 97dabd65b6ad36187aceb137527e77f59bc3fde2
     "@supabase/supabase-js": "^2.39.7",
     "next": "16.2.4",
     "react": "19.2.4",
