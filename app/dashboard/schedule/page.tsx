@@ -13,6 +13,12 @@ export default function Schedule() {
   );
 
   const [activeTab, setActiveTab] = useState<'ops' | 'teachers_roster'>('ops');
+  
+  // صلاحيات وهية المستخدم
+  const [currentUserId, setCurrentUserId] = useState<string>('');
+  const [isMaster, setIsMaster] = useState(false);
+  const [supervisorsList, setSupervisorsList] = useState<any[]>([]);
+  const [selectedSupFilter, setSelectedSupFilter] = useState<string>('all');
 
   // إعدادات الطي (Collapsible States)
   const [openSections, setOpenSections] = useState({
@@ -38,20 +44,14 @@ export default function Schedule() {
   };
 
   // بيانات غرفة العمليات
-  const [overdueTrials, setOverdueTrials] = useState<any[]>([]);
-  const [todayTrials, setTodayTrials] = useState<any[]>([]);
-  const [tomorrowTrials, setTomorrowTrials] = useState<any[]>([]);
-  const [billingStudents, setBillingStudents] = useState<any[]>([]);
-  const [conflicts, setConflicts] = useState<string[]>([]);
+  const [rawTrials, setRawTrials] = useState<any[]>([]);
+  const [rawStudents, setRawStudents] = useState<any[]>([]);
+  const [teachers, setTeachers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   // حالة نافذة تحديث التاريخ المالي
   const [renewingStudent, setRenewingStudent] = useState<any | null>(null);
   const [newSubDate, setNewSubDate] = useState(new Date().toISOString().split('T')[0]);
-
-  // بيانات جدول المعلمين المركزي
-  const [teachers, setTeachers] = useState<any[]>([]);
-  const [allStudents, setAllStudents] = useState<any[]>([]);
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>('');
 
   // الإشعارات
@@ -62,13 +62,88 @@ export default function Schedule() {
   };
 
   useEffect(() => {
-    fetchDashboardData();
+    initializeUserAndData();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const fetchDashboardData = async () => {
+  const initializeUserAndData = async () => {
     setLoading(true);
-    
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+
+    setCurrentUserId(user.id);
+    const { data: profile } = await supabase.from('profiles').select('role, full_name').eq('id', user.id).single();
+    const masterStatus = profile?.role === 'master' || profile?.role === 'admin';
+    setIsMaster(masterStatus);
+
+    if (masterStatus) {
+      const { data: sups } = await supabase.from('profiles').select('id, full_name').in('role', ['supervisor', 'master', 'admin']);
+      if (sups) setSupervisorsList(sups);
+    }
+
+    await fetchDashboardData(user.id, masterStatus);
+  };
+
+  const fetchDashboardData = async (userId: string, masterStatus: boolean) => {
+    let trialsQuery = supabase
+      .from('trials')
+      .select('*, teachers(full_name, whatsapp_group_link, zoom_link)')
+      .eq('status', 'pending')
+      .eq('is_deleted', false);
+
+    if (!masterStatus) {
+      trialsQuery = trialsQuery.eq('supervisor_id', userId);
+    }
+
+    let studentsQuery = supabase
+      .from('students')
+      .select('*, teachers(full_name, gender, hourly_rate, currency, timesheet_link, zoom_link, whatsapp_group_link)')
+      .eq('is_deleted', false);
+
+    if (!masterStatus) {
+      studentsQuery = studentsQuery.eq('supervisor_id', userId);
+    }
+
+    let teachersQuery = supabase
+      .from('teachers')
+      .select('*')
+      .eq('is_active', true)
+      .eq('is_deleted', false)
+      .order('full_name');
+
+    if (!masterStatus) {
+      teachersQuery = teachersQuery.eq('supervisor_id', userId);
+    }
+
+    const [tRes, sRes, teachRes] = await Promise.all([trialsQuery, studentsQuery, teachersQuery]);
+
+    if (tRes.data) setRawTrials(tRes.data);
+    if (sRes.data) setRawStudents(sRes.data);
+    if (teachRes.data) {
+      setTeachers(teachRes.data);
+      if (teachRes.data.length > 0 && !selectedTeacherId) {
+        setSelectedTeacherId(teachRes.data[0].id);
+      }
+    }
+
+    setLoading(false);
+  };
+
+  const filteredTrials = useMemo(() => {
+    if (isMaster && selectedSupFilter !== 'all') {
+      return rawTrials.filter(t => t.supervisor_id === selectedSupFilter);
+    }
+    return rawTrials;
+  }, [rawTrials, isMaster, selectedSupFilter]);
+
+  const filteredStudents = useMemo(() => {
+    if (isMaster && selectedSupFilter !== 'all') {
+      return rawStudents.filter(s => s.supervisor_id === selectedSupFilter);
+    }
+    return rawStudents;
+  }, [rawStudents, isMaster, selectedSupFilter]);
+
+  const { overdueTrials, todayTrials, tomorrowTrials, billingStudents, conflicts } = useMemo(() => {
     const today = new Date();
     today.setHours(0,0,0,0);
     const tomorrow = new Date(today);
@@ -77,91 +152,52 @@ export default function Schedule() {
     const todayStr = today.toISOString().split('T')[0];
     const tomorrowStr = tomorrow.toISOString().split('T')[0];
 
-    const { data: trials } = await supabase
-      .from('trials')
-      .select('*, teachers(full_name, whatsapp_group_link, zoom_link)')
-      .eq('status', 'pending')
-      .eq('is_deleted', false);
+    const overdue = filteredTrials.filter(t => t.trial_date < todayStr);
+    const tToday = filteredTrials.filter(t => t.trial_date === todayStr);
+    const tTomorrow = filteredTrials.filter(t => t.trial_date === tomorrowStr);
 
-    if (trials) {
-      const overdue = trials.filter(t => t.trial_date < todayStr);
-      const tToday = trials.filter(t => t.trial_date === todayStr);
-      const tTomorrow = trials.filter(t => t.trial_date === tomorrowStr);
-      
-      setOverdueTrials(overdue);
-      setTodayTrials(tToday);
-      setTomorrowTrials(tTomorrow);
-
-      const timeSlots: { [key: string]: number } = {};
-      const conflictNames: string[] = [];
-      
-      tToday.forEach(t => {
-        const key = `${t.teacher_id}_${t.local_time || t.localTime}`;
-        if (t.local_time || t.localTime) {
-          timeSlots[key] = (timeSlots[key] || 0) + 1;
-          if (timeSlots[key] > 1 && t.teachers?.full_name && !conflictNames.includes(t.teachers.full_name)) {
-            conflictNames.push(t.teachers.full_name);
-          }
+    const timeSlots: { [key: string]: number } = {};
+    const conflictNames: string[] = [];
+    tToday.forEach(t => {
+      const key = `${t.teacher_id}_${t.local_time || t.localTime}`;
+      if (t.local_time || t.localTime) {
+        timeSlots[key] = (timeSlots[key] || 0) + 1;
+        if (timeSlots[key] > 1 && t.teachers?.full_name && !conflictNames.includes(t.teachers.full_name)) {
+          conflictNames.push(t.teachers.full_name);
         }
-      });
-      setConflicts(conflictNames);
-    }
-
-    const { data: students } = await supabase
-      .from('students')
-      .select('*, teachers(full_name, gender, hourly_rate, currency, timesheet_link, zoom_link, whatsapp_group_link)')
-      .eq('is_deleted', false);
-    
-    if (students) {
-      setAllStudents(students);
-
-      const activeOnly = students.filter(s => s.status === 'active');
-      
-      const dueStudents = activeOnly.reduce((acc: any[], student) => {
-        const checkDate = student.subscription_date || student.created_at?.split('T')[0];
-        if (!checkDate) return acc;
-        
-        const subDate = new Date(checkDate);
-        const nextRenewal = new Date(subDate);
-        nextRenewal.setDate(nextRenewal.getDate() + 30);
-        
-        const currentDate = new Date();
-        currentDate.setHours(0,0,0,0);
-        nextRenewal.setHours(0,0,0,0);
-        
-        const diffTime = nextRenewal.getTime() - currentDate.getTime();
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-        
-        if (diffDays <= 5) {
-          acc.push({ 
-            ...student, 
-            diffDays, 
-            nextRenewalStr: nextRenewal.toLocaleDateString('en-GB') 
-          });
-        }
-        return acc;
-      }, []);
-
-      dueStudents.sort((a, b) => a.diffDays - b.diffDays);
-      setBillingStudents(dueStudents);
-    }
-
-    const { data: tData } = await supabase
-      .from('teachers')
-      .select('*')
-      .eq('is_active', true)
-      .eq('is_deleted', false)
-      .order('full_name');
-    
-    if (tData) {
-      setTeachers(tData);
-      if (tData.length > 0 && !selectedTeacherId) {
-        setSelectedTeacherId(tData[0].id);
       }
-    }
+    });
 
-    setLoading(false);
-  };
+    const activeOnly = filteredStudents.filter(s => s.status === 'active');
+    const dueStudents = activeOnly.reduce((acc: any[], student) => {
+      const checkDate = student.subscription_date || student.created_at?.split('T')[0];
+      if (!checkDate) return acc;
+      
+      const subDate = new Date(checkDate);
+      const nextRenewal = new Date(subDate);
+      nextRenewal.setDate(nextRenewal.getDate() + 30);
+      
+      const currentDate = new Date();
+      currentDate.setHours(0,0,0,0);
+      nextRenewal.setHours(0,0,0,0);
+      
+      const diffTime = nextRenewal.getTime() - currentDate.getTime();
+      const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+      
+      if (diffDays <= 5) {
+        acc.push({ 
+          ...student, 
+          diffDays, 
+          nextRenewalStr: nextRenewal.toLocaleDateString('en-GB') 
+        });
+      }
+      return acc;
+    }, []);
+
+    dueStudents.sort((a, b) => a.diffDays - b.diffDays);
+
+    return { overdueTrials: overdue, todayTrials: tToday, tomorrowTrials: tTomorrow, billingStudents: dueStudents, conflicts: conflictNames };
+  }, [filteredTrials, filteredStudents]);
 
   const sendToWhatsApp = (text: string, link: string) => {
     navigator.clipboard.writeText(text);
@@ -210,7 +246,7 @@ export default function Schedule() {
     if (!error) {
       showToast('تم تحديث تاريخ تجديد الاشتراك بنجاح! 🎉', 'success');
       setRenewingStudent(null);
-      fetchDashboardData();
+      initializeUserAndData();
     } else {
       showToast('حدث خطأ أثناء تحديث التاريخ', 'error');
     }
@@ -222,8 +258,8 @@ export default function Schedule() {
 
   const currentTeacherStudents = useMemo(() => {
     if (!currentTeacher) return [];
-    return allStudents.filter(s => s.teacher_id === currentTeacher.id);
-  }, [allStudents, currentTeacher]);
+    return filteredStudents.filter(s => s.teacher_id === currentTeacher.id);
+  }, [filteredStudents, currentTeacher]);
 
   const teacherAnalytics = useMemo(() => {
     let activeHours = 0;
@@ -250,7 +286,7 @@ export default function Schedule() {
 
   const allTeachersWorkload = useMemo(() => {
     return teachers.map(t => {
-      const tStudents = allStudents.filter(s => s.teacher_id === t.id);
+      const tStudents = filteredStudents.filter(s => s.teacher_id === t.id);
       let hours = 0;
       let activeStudents = 0;
       tStudents.forEach(s => {
@@ -266,7 +302,7 @@ export default function Schedule() {
         totalAssigned: tStudents.length
       };
     }).sort((a, b) => b.activeHours - a.activeHours);
-  }, [teachers, allStudents]);
+  }, [teachers, filteredStudents]);
 
   return (
     <div className="space-y-6 pb-16">
@@ -281,22 +317,41 @@ export default function Schedule() {
         </div>
       )}
 
-      {/* شريط الترويسة والتحكم الشامل */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      {/* شريط الترويسة والفلتر التنفيذي للمدير */}
+      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-[#161a22] border border-[#232936] p-4 rounded-xl shadow-sm">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-200">الجدول والمتابعة المركزية 🗓️</h1>
           <p className="text-xs sm:text-sm text-gray-400 mt-1">غرفة العمليات اليومية ومتابعة حصص وجداول المعلمين</p>
         </div>
-        <div className="flex gap-2 w-full sm:w-auto">
-          <button onClick={() => toggleAllSections(true)} className="bg-[#232936] hover:bg-[#323b4d] text-gray-300 px-3 py-2 rounded-lg text-xs font-bold transition-colors">
-            إظهار الكل
-          </button>
-          <button onClick={() => toggleAllSections(false)} className="bg-[#232936] hover:bg-[#323b4d] text-gray-300 px-3 py-2 rounded-lg text-xs font-bold transition-colors">
-            طي الكل
-          </button>
-          <button onClick={fetchDashboardData} className="bg-[#161a22] hover:bg-[#1b212b] text-[#C5A059] px-3.5 py-2 rounded-lg border border-[#232936] text-xs font-bold flex items-center gap-1.5 transition-colors">
-            🔄 تحديث
-          </button>
+
+        <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
+          {isMaster && (
+            <div className="flex items-center gap-2 bg-[#0d1015] border border-[#232936] px-3 py-1.5 rounded-lg">
+              <span className="text-xs font-bold text-[#C5A059]">عرض بيانات المشرف:</span>
+              <select
+                value={selectedSupFilter}
+                onChange={(e) => setSelectedSupFilter(e.target.value)}
+                className="bg-transparent text-white text-xs font-bold outline-none cursor-pointer"
+              >
+                <option value="all">كل المشرفين (رؤية شاملة)</option>
+                {supervisorsList.map(sup => (
+                  <option key={sup.id} value={sup.id}>{sup.full_name}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <button onClick={() => toggleAllSections(true)} className="bg-[#232936] hover:bg-[#323b4d] text-gray-300 px-3 py-2 rounded-lg text-xs font-bold transition-colors">
+              إظهار الكل
+            </button>
+            <button onClick={() => toggleAllSections(false)} className="bg-[#232936] hover:bg-[#323b4d] text-gray-300 px-3 py-2 rounded-lg text-xs font-bold transition-colors">
+              طي الكل
+            </button>
+            <button onClick={() => initializeUserAndData()} className="bg-[#1b212b] hover:bg-[#232936] text-[#C5A059] px-3 py-2 rounded-lg border border-[#232936] text-xs font-bold flex items-center gap-1.5 transition-colors">
+              🔄 تحديث
+            </button>
+          </div>
         </div>
       </div>
 
@@ -307,7 +362,7 @@ export default function Schedule() {
             activeTab === 'ops' ? 'bg-[#C5A059] text-[#12151c] shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'
           }`}
         >
-          🚀 العمليات اليومية
+          🚀 العمليات اليومية ({filteredTrials.length} ترايل)
         </button>
         <button
           onClick={() => setActiveTab('teachers_roster')}
@@ -315,7 +370,7 @@ export default function Schedule() {
             activeTab === 'teachers_roster' ? 'bg-blue-600 text-white shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'
           }`}
         >
-          👨‍🏫 جدول المعلمين
+          👨‍🏫 جدول المعلمين ({filteredStudents.length} طالب)
         </button>
       </div>
 
@@ -326,7 +381,6 @@ export default function Schedule() {
           {activeTab === 'ops' && (
             <div className="space-y-6 animate-in fade-in">
               
-              {/* قسم التضارب */}
               {conflicts.length > 0 && (
                 <div className="bg-red-900/20 text-red-400 rounded-xl conflict-glow overflow-hidden transition-all duration-300">
                   <div className="p-4 cursor-pointer flex justify-between items-center" onClick={() => toggleSection('conflicts')}>
@@ -344,7 +398,6 @@ export default function Schedule() {
                 </div>
               )}
 
-              {/* الترايلات المتأخرة */}
               {overdueTrials.length > 0 && (
                 <div className="bg-red-950/30 border border-red-900/50 rounded-xl shadow-lg relative overflow-hidden transition-all duration-300">
                   <div className="absolute top-0 right-0 w-1.5 h-full bg-red-600"></div>
@@ -386,7 +439,6 @@ export default function Schedule() {
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 
-                {/* حصص اليوم */}
                 <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg relative overflow-hidden transition-all duration-300">
                   <div className="absolute top-0 right-0 w-1.5 h-full bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.5)]"></div>
                   <div className="p-6 cursor-pointer flex justify-between items-center hover:bg-[#1b212b]" onClick={() => toggleSection('today')}>
@@ -432,7 +484,6 @@ export default function Schedule() {
                   )}
                 </div>
 
-                {/* استعداد الغد */}
                 <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg relative overflow-hidden transition-all duration-300">
                   <div className="absolute top-0 right-0 w-1.5 h-full bg-blue-500 shadow-[0_0_10px_rgba(59,130,246,0.5)]"></div>
                   <div className="p-6 cursor-pointer flex justify-between items-center hover:bg-[#1b212b]" onClick={() => toggleSection('tomorrow')}>
@@ -467,7 +518,6 @@ export default function Schedule() {
                 </div>
               </div>
 
-              {/* رادار التجديد */}
               <div className="bg-[#161a22] border border-[#C5A059]/50 rounded-xl shadow-lg relative overflow-hidden transition-all duration-300">
                 <div className="absolute top-0 right-0 w-1.5 h-full bg-[#C5A059] shadow-[0_0_10px_rgba(197,160,89,0.5)]"></div>
                 <div className="p-6 cursor-pointer flex justify-between items-center hover:bg-[#C5A059]/5" onClick={() => toggleSection('radar')}>
