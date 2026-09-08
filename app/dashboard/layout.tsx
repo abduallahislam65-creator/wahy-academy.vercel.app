@@ -348,7 +348,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 {isNotificationsOpen && (
                   <>
                     <div className="fixed inset-0 z-40" onClick={() => setIsNotificationsOpen(false)}></div>
-                    <div className="absolute top-full left-0 mt-3 w-80 sm:w-96 bg-[#1b212b] border border-[#232936] rounded-xl shadow-[0_10px_40px_rgba(0,0,0,0.5)] z-50 overflow-hidden animate-in fade-in slide-in-from-top-4">
+                    <div className="absolute top-full right-0 sm:left-0 sm:right-auto mt-3 w-[90vw] sm:w-96 bg-[#1b212b] border border-[#232936] rounded-xl shadow-[0_10px_40px_rgba(0,0,0,0.5)] z-50 overflow-hidden animate-in fade-in slide-in-from-top-4">
                       
                       <div className="p-3 border-b border-[#232936] bg-[#161a22] flex justify-between items-center">
                         <h3 className="font-bold text-sm text-gray-200">الإشعارات والتنبيهات 🔔</h3>
