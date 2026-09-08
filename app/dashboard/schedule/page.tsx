@@ -331,11 +331,11 @@ export default function Schedule() {
               <select
                 value={selectedSupFilter}
                 onChange={(e) => setSelectedSupFilter(e.target.value)}
-                className="bg-transparent text-white text-xs font-bold outline-none cursor-pointer"
+                className="bg-[#0d1015] text-white text-xs font-bold outline-none cursor-pointer border border-[#232936] rounded px-2 py-1"
               >
-                <option value="all">كل المشرفين (رؤية شاملة)</option>
+                <option value="all" className="bg-[#161a22] text-white">كل المشرفين (رؤية شاملة)</option>
                 {supervisorsList.map(sup => (
-                  <option key={sup.id} value={sup.id}>{sup.full_name}</option>
+                  <option key={sup.id} value={sup.id} className="bg-[#161a22] text-white">{sup.full_name}</option>
                 ))}
               </select>
             </div>
@@ -581,7 +581,7 @@ export default function Schedule() {
                     className="flex-1 sm:w-64 bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-blue-500"
                   >
                     {teachers.map(t => (
-                      <option key={t.id} value={t.id}>{t.full_name}</option>
+                      <option key={t.id} value={t.id} className="bg-[#161a22] text-white">{t.full_name}</option>
                     ))}
                   </select>
                 </div>
@@ -683,7 +683,7 @@ export default function Schedule() {
                               </td>
                               <td className="p-4 text-center">
                                 {st.family_group_link ? (
-                                  <a href={st.family_group_link} target="_blank" rel="noreferrer" className="bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors inline-block">جروب WhatsApp 💬</a>
+                                  <a href={st.family_group_link} target="_blank" rel="noreferrer" className="bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors inline-block">جروب WhatsApp 💬</a>
                                 ) : (
                                   <span className="text-gray-500 text-xs">غير مسجل</span>
                                 )}
@@ -769,7 +769,7 @@ export default function Schedule() {
               </div>
               <div className="flex gap-3 pt-2">
                 <button type="submit" className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-lg text-sm">حفظ وتجديد</button>
-                <button type="button" onClick={() => setRenewingStudent(null)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white font-bold py-2.5 rounded-lg text-sm">إلغاء</button>
+                <button type="button" onClick={() => setRenewingStudent(null)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white font-bold py-2.5 rounded-lg text-sm">إلغاء خلفية</button>
               </div>
             </form>
           </div>
