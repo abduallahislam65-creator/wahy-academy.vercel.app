@@ -35,44 +35,45 @@ function getEgyptTimeFromLocal(studentTime24: string, uiTimezone: string): strin
   if (hours >= 24) hours -= 24;
   if (hours < 0) hours += 24;
 
-  // نضيف الثواني (:00) ليتوافق مع نوع الحقل TIME في قاعدة البيانات
   return `${hours.toString().padStart(2, '0')}:${minutesStr}:00`;
 }
 
 // 🕒 أدوات التعامل مع توقيت مصر لتجنب مشاكل فروق التوقيت
 function getEgyptDateString(dateObj: Date = new Date()): string {
-  // يرجع التاريخ بصيغة YYYY-MM-DD بتوقيت مصر
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit'
   }).formatToParts(dateObj);
   return `${parts.find(p => p.type === 'year')?.value}-${parts.find(p => p.type === 'month')?.value}-${parts.find(p => p.type === 'day')?.value}`;
 }
 
-const EGYPT_TODAY_STR = getEgyptDateString(new Date());
-
 function getRelativeDateLabel(targetDateStr: string): string {
   if (!targetDateStr) return '';
   
-  const today = new Date(new Date().toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
-  today.setHours(0,0,0,0);
+  // 1. حساب توقيت مصر في اللحظة الحالية
+  const cairoDate = new Date(new Date().toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
+  const todayLocal = new Date(cairoDate.getFullYear(), cairoDate.getMonth(), cairoDate.getDate());
   
-  const target = new Date(targetDateStr);
-  target.setHours(0,0,0,0);
+  // 2. تفكيك التاريخ المدخل يدوياً لمنع متصفحك من تحويله إلى UTC والتلاعب به
+  const [y, m, d] = targetDateStr.split('-').map(Number);
+  const targetLocal = new Date(y, m - 1, d);
   
-  const diffTime = target.getTime() - today.getTime();
-  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+  // 3. حساب الفرق بالأيام بدقة تامة
+  const diffTime = targetLocal.getTime() - todayLocal.getTime();
+  const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
 
   if (diffDays === 0) return 'اليوم';
-  if (diffDays === 1) return 'غداً';
+  if (diffDays === 1) return 'غدًا';
   if (diffDays === -1) return 'أمس';
   
   const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-  return days[target.getDay()];
+  return days[targetLocal.getDay()];
 }
 
 function isDateOverdue(dateStr: string) {
   if(!dateStr) return false;
-  return dateStr < EGYPT_TODAY_STR; // مقارنة نصوص التواريخ آمنة بصيغة YYYY-MM-DD
+  // جلب تاريخ اليوم المحدث دائماً بتوقيت مصر
+  const todayStr = getEgyptDateString(new Date());
+  return dateStr < todayStr; 
 }
 
 // خريطة الأيام للجدولة
@@ -139,7 +140,7 @@ export default function Trials() {
   const [localTime, setLocalTime] = useState(''); 
   const [teacherId, setTeacherId] = useState('');
   // 💡 التصحيح: افتراضياً يتم وضع تاريخ اليوم بتوقيت مصر
-  const [trialDate, setTrialDate] = useState(EGYPT_TODAY_STR);
+  const [trialDate, setTrialDate] = useState(() => getEgyptDateString());
   const [familyGroupLink, setFamilyGroupLink] = useState(''); 
 
   const [loading, setLoading] = useState(false);
@@ -163,13 +164,12 @@ export default function Trials() {
   const [sessionDuration, setSessionDuration] = useState('30');
   const [hourlyRate, setHourlyRate] = useState('');
   // 💡 التصحيح: افتراضياً يتم وضع تاريخ اليوم بتوقيت مصر
-  const [subscriptionDate, setSubscriptionDate] = useState(EGYPT_TODAY_STR);
+  const [subscriptionDate, setSubscriptionDate] = useState(() => getEgyptDateString());
   const [accountMessage, setAccountMessage] = useState('');
   
-  // حالات الجدول التلقائي داخل النافذة (تم التعديل لتشمل أوقاتاً متعددة)
   const [studentTimezone, setStudentTimezone] = useState('EST');
   const [scheduleDays, setScheduleDays] = useState<number[]>([]);
-  const [scheduleTimes, setScheduleTimes] = useState<{ [key: number]: string }>({}); // <-- التعديل هنا: وقت لكل يوم
+  const [scheduleTimes, setScheduleTimes] = useState<{ [key: number]: string }>({});
   // ==========================================
 
   const [invoiceData, setInvoiceData] = useState<any>(null);
@@ -316,7 +316,7 @@ export default function Trials() {
     });
   };
 
-  // 💡 التصحيح: حساب التواريخ للأيام المحددة يتم بتوقيت مصر وليس متصفح المستخدم
+  // 💡 التصحيح: حساب التواريخ للأيام المحددة يتم بتوقيت مصر
   useEffect(() => {
     if (!trialDay) return;
     const cairoNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
@@ -361,7 +361,7 @@ export default function Trials() {
       .from('trials')
       .select('*, teachers(full_name, gender, zoom_link, whatsapp_group_link), supervisor_id')
       .eq('is_deleted', showTrash)
-      .order('trial_date', { ascending: false });
+      .order('created_at', { ascending: false });
 
     if (!masterStatus) {
       trialsQuery = trialsQuery.eq('supervisor_id', userId);
@@ -602,7 +602,7 @@ export default function Trials() {
       student_name: validatedData.studentInfo,
       subjects: validatedData.subjects || '',
       teacher_id: validatedData.teacherId, 
-      trial_date: validatedData.trialDate || EGYPT_TODAY_STR,
+      trial_date: validatedData.trialDate || getEgyptDateString(),
       family_group_link: validatedData.familyGroupLink || '',
       created_by_user: currentUser,
       status: 'pending',
@@ -669,7 +669,7 @@ export default function Trials() {
       const titleEn = teacher?.gender === 'female' ? 'Ms.' : 'Mr.';
       const formattedLocalTime = formatToAMPM(trial.local_time || '');
       
-      // 💡 التصحيح: استخدام دالة تسمية الأيام بدقة بدلاً من اسم اليوم فقط
+      // 💡 التصحيح: استخدام دالة تسمية الأيام بدقة
       const dayName = getRelativeDateLabel(trial.trial_date);
 
       const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${trial.student_name}\nالمادة: ${trial.subjects}\nيوم الحصة: ${dayName}\nالموعد بتوقيت الطالب: ${trial.student_time}\nالموعد بتوقيتنا: ${formattedLocalTime}\nمناسب مع حضرتك؟`;
@@ -1327,35 +1327,8 @@ export default function Trials() {
                 <tbody className="divide-y divide-[#232936]">
                   {paginatedTrials.map((trial) => {
                     // 👇 التصحيح: استخدام دوال الوقت الدقيقة لتقييم حالة الترايل (اليوم/غداً/متأخر)
-                    const isOverdueNow = trial.status === 'pending' && (!trial.trial_date || trial.trial_date < getEgyptDateString()) && !showTrash;
-                    
-                    let displayDayStr = '';
-                    if (trial.trial_date) {
-                      const todayStr = getEgyptDateString();
-                      
-                      // حساب تاريخ الغد
-                      const tomorrowObj = new Date(new Date().toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
-                      tomorrowObj.setDate(tomorrowObj.getDate() + 1);
-                      const tomorrowStr = getEgyptDateString(tomorrowObj);
-                      
-                      // حساب تاريخ الأمس
-                      const yesterdayObj = new Date(new Date().toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
-                      yesterdayObj.setDate(yesterdayObj.getDate() - 1);
-                      const yesterdayStr = getEgyptDateString(yesterdayObj);
-
-                      if (trial.trial_date === todayStr) {
-                        displayDayStr = 'اليوم';
-                      } else if (trial.trial_date === tomorrowStr) {
-                        displayDayStr = 'غداً';
-                      } else if (trial.trial_date === yesterdayStr) {
-                        displayDayStr = 'أمس';
-                      } else {
-                        // طباعة اسم اليوم لباقي التواريخ
-                        const daysMap = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-                        const d = new Date(trial.trial_date);
-                        displayDayStr = daysMap[d.getDay()];
-                      }
-                    }
+                    const isOverdueNow = trial.status === 'pending' && isDateOverdue(trial.trial_date) && !showTrash;
+                    const displayDayStr = getRelativeDateLabel(trial.trial_date);
 
                     return (
                       <tr key={trial.id} className={`hover:bg-[#1b212b]/50 ${selectedTrials.includes(trial.id) ? 'bg-[#C5A059]/10' : ''}`}>
@@ -1759,7 +1732,3 @@ export default function Trials() {
     </div>
   );
 }
-هذا هو الكود المحدث في صفحة الترايلز ولكنه لم يعالج مشكلة 
-اليوم 
-وغدًا 
-والمتأخر هل يمكنك أن تحلل المشكلة لماذا لم تعالج المشكلة على الرغم من أنني وضعت الكود الخاص بك
