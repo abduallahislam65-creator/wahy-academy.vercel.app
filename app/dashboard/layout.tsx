@@ -34,7 +34,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [todayTrials, setTodayTrials] = useState<any[]>([]);
   const [overdueTrials, setOverdueTrials] = useState<any[]>([]);
   const [dueSubscriptions, setDueSubscriptions] = useState<any[]>([]);
-  const [conflicts, setConflicts] = useState<string[]>([]);
+  
+  // حفظ تفاصيل التضارب المتطورة (ليست مجرد أسماء بل تفاصيل المشكلة)
+  const [conflicts, setConflicts] = useState<{ id: string, message: string }[]>([]);
   
   // State للإشعارات المتجاهلة (المقروءة/المحذوفة محلياً)
   const [dismissedAlerts, setDismissedAlerts] = useState<string[]>([]);
@@ -42,7 +44,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   useEffect(() => {
     checkUser().then((userObj) => {
       if (userObj) {
-        // تحميل الإشعارات المخفية الخاصة بهذا المستخدم من الذاكرة المحلية
         const savedDismissed = JSON.parse(localStorage.getItem(`dismissed_alerts_${userObj.id}`) || '[]');
         setDismissedAlerts(savedDismissed);
         fetchNotifications(userObj.id, userObj.isMaster);
@@ -93,6 +94,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return `${yyyy}-${mm}-${dd}`;
   };
 
+  // نحتاج هذه الدالة لمعرفة رقم اليوم الحالي في مصر لمقارنته بجداول schedules
+  const getCairoDayNumber = () => {
+    const dateStr = new Date().toLocaleString('en-US', { timeZone: 'Africa/Cairo' });
+    return new Date(dateStr).getDay(); // من 0 للأحد إلى 6 للسبت
+  };
+
   const getCairoTimeMins = () => {
     const timeStr = new Intl.DateTimeFormat('en-US', {
       timeZone: 'Africa/Cairo',
@@ -105,6 +112,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   const fetchNotifications = async (userId: string, masterStatus: boolean) => {
     const todayStr = getCairoDateStr();
+    const todayNum = getCairoDayNumber();
     
     let supervisorsMap: Record<string, string> = {};
     if (masterStatus) {
@@ -114,6 +122,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       }
     }
     
+    // جلب الترايلات
     let trialsQuery = supabase
       .from('trials')
       .select('id, student_name, trial_date, local_time, teacher_id, supervisor_id, status, teachers(full_name)')
@@ -122,8 +131,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     
     if (!masterStatus) trialsQuery = trialsQuery.eq('supervisor_id', userId);
     
-    const { data: trialsData } = await trialsQuery;
-
+    // جلب الطلاب لاشتراكات التجديد
     let studentsQuery = supabase
       .from('students')
       .select('id, student_name, subscription_date, created_at, supervisor_id, teachers(full_name)')
@@ -132,13 +140,28 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       
     if (!masterStatus) studentsQuery = studentsQuery.eq('supervisor_id', userId);
 
-    const { data: studentsData } = await studentsQuery;
+    // =====================================
+    // 🚀 جلب الحصص الثابتة (schedules) النشطة لفحص التضارب
+    // =====================================
+    let schedulesQuery = supabase
+      .from('schedules')
+      .select('id, student_id, teacher_id, day_number, time_egypt, teachers(full_name), students(student_name)')
+      .eq('is_active', true)
+      .eq('day_number', todayNum); // نحتاج حصص اليوم فقط للفحص السريع
+
+    if (!masterStatus) schedulesQuery = schedulesQuery.eq('supervisor_id', userId);
+
+    const [trialsRes, studentsRes, schedulesRes] = await Promise.all([trialsQuery, studentsQuery, schedulesQuery]);
+
+    const trialsData = trialsRes.data || [];
+    const studentsData = studentsRes.data || [];
+    const schedulesData = schedulesRes.data || [];
 
     let tToday: any[] = [];
     let tOverdue: any[] = [];
-    let conflictNames: string[] = [];
+    let discoveredConflicts: { id: string, message: string }[] = [];
 
-    if (trialsData) {
+    if (trialsData.length > 0) {
       const enrichedTrials = trialsData.map(t => ({
         ...t,
         supervisorName: masterStatus ? (supervisorsMap[t.supervisor_id] || 'غير محدد') : ''
@@ -147,21 +170,55 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       tOverdue = enrichedTrials.filter(t => t.trial_date < todayStr);
       tToday = enrichedTrials.filter(t => t.trial_date === todayStr);
 
-      const timeSlots: { [key: string]: number } = {};
-      tToday.forEach(t => {
-        const key = `${t.teacher_id}_${t.local_time || t.localTime}`;
-        if (t.local_time || t.localTime) {
-          timeSlots[key] = (timeSlots[key] || 0) + 1;
-          if (timeSlots[key] > 1 && t.teachers?.full_name && !conflictNames.includes(t.teachers.full_name)) {
-            conflictNames.push(t.teachers.full_name);
-          }
+      // =====================================
+      // 🧠 محرك كشف التضارب الشامل
+      // =====================================
+      const timeSlots: { [key: string]: { type: string, name: string }[] } = {};
+
+      // 1. تسجيل حصص اليوم الثابتة في الذاكرة لفحص التضارب مع الترايلات
+      schedulesData.forEach(s => {
+        // time_egypt يأتي بصيغة HH:mm:ss، نقطع الثواني لتصبح HH:mm للمقارنة
+        const sTime = s.time_egypt ? s.time_egypt.substring(0, 5) : '';
+        if (sTime) {
+          const key = `${s.teacher_id}_${sTime}`;
+          if (!timeSlots[key]) timeSlots[key] = [];
+          timeSlots[key].push({ type: 'حصة ثابتة', name: s.students?.student_name || 'طالب' });
         }
       });
+
+      // 2. فحص الترايلات ضد بعضها وضد الحصص الثابتة
+      tToday.forEach(t => {
+        const tTime = t.local_time || t.localTime;
+        if (tTime) {
+          const key = `${t.teacher_id}_${tTime}`;
+          
+          if (!timeSlots[key]) {
+            timeSlots[key] = [];
+          } else {
+            // هناك تضارب! لنقم بصياغة رسالة واضحة للمشرف
+            const existingClass = timeSlots[key][0];
+            const teacherName = t.teachers?.full_name || 'المعلم';
+            const conflictId = `${t.id}_conflict`;
+            
+            // التأكد من عدم تكرار نفس رسالة التضارب
+            if (!discoveredConflicts.find(c => c.id === conflictId)) {
+              discoveredConflicts.push({
+                id: conflictId,
+                message: `المعلم ${teacherName} لديه تضارب الساعة ${formatToAMPM(tTime)}. ترايل (${t.student_name}) يتعارض مع ${existingClass.type} لـ (${existingClass.name}).`
+              });
+            }
+          }
+          // تسجيل الترايل الحالي للفحوصات القادمة
+          timeSlots[key].push({ type: 'ترايل', name: t.student_name });
+        }
+      });
+      
       checkAlarms(tToday);
     }
 
+    // حساب اشتراكات الفواتير
     let sDue: any[] = [];
-    if (studentsData) {
+    if (studentsData.length > 0) {
       studentsData.forEach(student => {
         const checkDate = student.subscription_date || student.created_at?.split('T')[0];
         if (checkDate) {
@@ -190,7 +247,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
     setTodayTrials(tToday);
     setOverdueTrials(tOverdue);
-    setConflicts(conflictNames);
+    setConflicts(discoveredConflicts);
     setDueSubscriptions(sDue);
   };
 
@@ -259,7 +316,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     { name: 'الماليات والرواتب', href: '/dashboard/finances', icon: '💰' },
   ];
 
-  const visibleConflicts = conflicts.filter(c => !dismissedAlerts.includes(`conflict_${c}`));
+  // تصفية الإشعارات المعروضة
+  const visibleConflicts = conflicts.filter(c => !dismissedAlerts.includes(c.id));
   const visibleOverdue = overdueTrials.filter(t => !dismissedAlerts.includes(`overdue_${t.id}`));
   const visibleSubs = dueSubscriptions.filter(s => !dismissedAlerts.includes(`sub_${s.id}`));
   const visibleToday = todayTrials.filter(t => !dismissedAlerts.includes(`today_${t.id}`));
@@ -359,13 +417,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                       
                       <div className="max-h-[70vh] overflow-y-auto p-2 space-y-2">
                         {visibleConflicts.map(c => (
-                          <div key={`conflict_${c}`} className="bg-red-900/10 border border-red-900/30 p-3 rounded-lg flex justify-between items-start hover:border-red-500/50 transition-colors group">
+                          <div key={c.id} className="bg-red-900/10 border border-red-900/30 p-3 rounded-lg flex justify-between items-start hover:border-red-500/50 transition-colors group">
                             <div>
                               <h4 className="text-red-400 font-bold text-xs mb-1 flex items-center gap-1"><span>⚠️</span> تضارب مواعيد!</h4>
-                              <p className="text-[11px] text-gray-300 mb-2">المعلم <span className="font-bold">{c}</span> لديه أكثر من حصة في نفس الوقت.</p>
+                              <p className="text-[11px] text-gray-300 mb-2 leading-relaxed">{c.message}</p>
                               <Link href="/dashboard/schedule" onClick={() => setIsNotificationsOpen(false)} className="text-[10px] text-red-300 hover:text-red-100 underline">الذهاب للجدول للحل ➔</Link>
                             </div>
-                            <button onClick={(e) => handleDismissAlert(`conflict_${c}`, e)} className="text-gray-500 hover:text-red-400 p-1 rounded bg-[#161a22] opacity-50 group-hover:opacity-100 transition-all" title="إخفاء من الإشعارات">✖</button>
+                            <button onClick={(e) => handleDismissAlert(c.id, e)} className="text-gray-500 hover:text-red-400 p-1 rounded bg-[#161a22] opacity-50 group-hover:opacity-100 transition-all" title="إخفاء من الإشعارات">✖</button>
                           </div>
                         ))}
 
