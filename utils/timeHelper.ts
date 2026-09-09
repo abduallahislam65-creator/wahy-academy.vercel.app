@@ -12,39 +12,97 @@ export const TIMEZONE_MAP: Record<string, string> = {
   'EGYPT': 'Africa/Cairo'
 };
 
+// خريطة الأيام للجدولة
+export const WEEK_DAYS = [
+  { id: 6, name: 'السبت' },
+  { id: 0, name: 'الأحد' },
+  { id: 1, name: 'الإثنين' },
+  { id: 2, name: 'الثلاثاء' },
+  { id: 3, name: 'الأربعاء' },
+  { id: 4, name: 'الخميس' },
+  { id: 5, name: 'الجمعة' }
+];
+
 /**
  * دالة تحويل وقت الطالب المحلي إلى توقيت مصر
- * @param studentTime24 الوقت بنظام 24 ساعة (مثال: "14:30")
- * @param uiTimezone المنطقة الزمنية من واجهة المشرف (مثال: "EST")
- * @returns وقت مصر بنظام 24 ساعة (مثال: "21:30")
  */
 export function getEgyptTimeFromLocal(studentTime24: string, uiTimezone: string): string {
   if (!studentTime24 || !uiTimezone) return '';
 
   const ianaZone = TIMEZONE_MAP[uiTimezone] || 'Africa/Cairo';
   
-  // معرفة الوقت الحالي لليوم في كلا المنطقتين لحساب فارق الساعات بدقة متناهية (تشمل التوقيت الصيفي)
   const now = new Date();
   const cairoDate = new Date(now.toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
   const studentDate = new Date(now.toLocaleString('en-US', { timeZone: ianaZone }));
   
-  // حساب الفارق بالساعات (مثلاً: +6 أو +7 ساعات)
   const diffHours = (cairoDate.getTime() - studentDate.getTime()) / (1000 * 60 * 60);
 
-  // استخراج الساعات والدقائق من إدخال المشرف
   const [hoursStr, minutesStr] = studentTime24.split(':');
   let hours = parseInt(hoursStr, 10);
-  const minutes = minutesStr;
-
-  // إضافة فارق الساعات
+  
   hours = Math.round(hours + diffHours);
 
-  // ضبط الساعات إذا تجاوزت 24 أو قلت عن 0 (تغير اليوم)
   if (hours >= 24) hours -= 24;
   if (hours < 0) hours += 24;
 
-  // إعادة التنسيق لتكون بصيغة "HH:MM" (مثال: 09:30)
   const formattedHours = hours.toString().padStart(2, '0');
   
-  return `${formattedHours}:${minutes}`;
+  // نعيد الوقت بصيغة HH:mm:00 لتتوافق مع قاعدة البيانات
+  return `${formattedHours}:${minutesStr}:00`;
 }
+
+/**
+ * يرجع التاريخ الحالي بتوقيت مصر بصيغة YYYY-MM-DD
+ */
+export function getEgyptDateString(dateObj: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(dateObj);
+  return `${parts.find(p => p.type === 'year')?.value}-${parts.find(p => p.type === 'month')?.value}-${parts.find(p => p.type === 'day')?.value}`;
+}
+
+/**
+ * يرجع التسمية النسبية للتاريخ (اليوم، غداً، أمس، أو اسم اليوم) بناءً على توقيت مصر
+ */
+export function getRelativeDateLabel(targetDateStr: string): string {
+  if (!targetDateStr) return '';
+  
+  const today = new Date(new Date().toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
+  today.setHours(0,0,0,0);
+  
+  const target = new Date(targetDateStr);
+  target.setHours(0,0,0,0);
+  
+  const diffTime = target.getTime() - today.getTime();
+  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+  if (diffDays === 0) return 'اليوم';
+  if (diffDays === 1) return 'غداً';
+  if (diffDays === -1) return 'أمس';
+  
+  const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  return days[target.getDay()];
+}
+
+/**
+ * يفحص ما إذا كان التاريخ قد مر بناءً على توقيت مصر
+ */
+export function isDateOverdue(dateStr: string) {
+  if(!dateStr) return false;
+  const todayStr = getEgyptDateString(new Date());
+  return dateStr < todayStr; 
+}
+
+/**
+ * يحول وقت بصيغة 24 ساعة إلى 12 ساعة (AM/PM)
+ */
+export const formatToAMPM = (time24: string) => {
+  if (!time24) return '';
+  // قد يأتي الوقت مع ثواني مثل 14:30:00، لذلك نأخذ الساعات والدقائق فقط
+  const [hourString, minute] = time24.split(':');
+  let hour = parseInt(hourString, 10);
+  const ampm = hour >= 12 ? 'PM' : 'AM';
+  hour = hour % 12;
+  hour = hour ? hour : 12; 
+  return `${hour}:${minute} ${ampm}`;
+};
