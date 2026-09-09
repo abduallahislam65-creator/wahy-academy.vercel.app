@@ -4,6 +4,17 @@ import { useState, useEffect, useMemo } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
 import Link from 'next/link';
 
+// خريطة أيام الأسبوع لترتيبها برمجياً (السبت هو البداية)
+const WEEK_DAYS = [
+  { id: 6, name: 'السبت' },
+  { id: 0, name: 'الأحد' },
+  { id: 1, name: 'الإثنين' },
+  { id: 2, name: 'الثلاثاء' },
+  { id: 3, name: 'الأربعاء' },
+  { id: 4, name: 'الخميس' },
+  { id: 5, name: 'الجمعة' }
+];
+
 export default function Schedule() {
   const [supabase] = useState(() =>
     createBrowserClient(
@@ -12,9 +23,9 @@ export default function Schedule() {
     )
   );
 
-  const [activeTab, setActiveTab] = useState<'ops' | 'teachers_roster'>('ops');
+  const [activeTab, setActiveTab] = useState<'ops' | 'teacher_schedule' | 'central_schedule'>('ops');
   
-  // صلاحيات وهية المستخدم
+  // صلاحيات وهوية المستخدم
   const [currentUserId, setCurrentUserId] = useState<string>('');
   const [isMaster, setIsMaster] = useState(false);
   const [supervisorsList, setSupervisorsList] = useState<any[]>([]);
@@ -47,12 +58,17 @@ export default function Schedule() {
   const [rawTrials, setRawTrials] = useState<any[]>([]);
   const [rawStudents, setRawStudents] = useState<any[]>([]);
   const [teachers, setTeachers] = useState<any[]>([]);
+  const [rawSchedules, setRawSchedules] = useState<any[]>([]); // الجدول الجديد
   const [loading, setLoading] = useState(true);
 
   // حالة نافذة تحديث التاريخ المالي
   const [renewingStudent, setRenewingStudent] = useState<any | null>(null);
   const [newSubDate, setNewSubDate] = useState(new Date().toISOString().split('T')[0]);
   const [selectedTeacherId, setSelectedTeacherId] = useState<string>('');
+
+  // حالة الجدول المركزي
+  const [selectedCentralDay, setSelectedCentralDay] = useState<number>(6); 
+  const [openHours, setOpenHours] = useState<{ [key: string]: boolean }>({}); 
 
   // الإشعارات
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
@@ -85,37 +101,19 @@ export default function Schedule() {
   };
 
   const fetchDashboardData = async (userId: string, masterStatus: boolean) => {
-    let trialsQuery = supabase
-      .from('trials')
-      .select('*, teachers(full_name, whatsapp_group_link, zoom_link)')
-      .eq('status', 'pending')
-      .eq('is_deleted', false);
+    let trialsQuery = supabase.from('trials').select('*, teachers(full_name, whatsapp_group_link, zoom_link)').eq('status', 'pending').eq('is_deleted', false);
+    let studentsQuery = supabase.from('students').select('*, teachers(full_name, gender, hourly_rate, currency, timesheet_link, zoom_link, whatsapp_group_link)').eq('is_deleted', false);
+    let teachersQuery = supabase.from('teachers').select('*').eq('is_active', true).eq('is_deleted', false).order('full_name');
+    let schedulesQuery = supabase.from('schedules').select('*, students(student_name, timezone), teachers(full_name)').eq('is_active', true);
 
     if (!masterStatus) {
       trialsQuery = trialsQuery.eq('supervisor_id', userId);
-    }
-
-    let studentsQuery = supabase
-      .from('students')
-      .select('*, teachers(full_name, gender, hourly_rate, currency, timesheet_link, zoom_link, whatsapp_group_link)')
-      .eq('is_deleted', false);
-
-    if (!masterStatus) {
       studentsQuery = studentsQuery.eq('supervisor_id', userId);
-    }
-
-    let teachersQuery = supabase
-      .from('teachers')
-      .select('*')
-      .eq('is_active', true)
-      .eq('is_deleted', false)
-      .order('full_name');
-
-    if (!masterStatus) {
       teachersQuery = teachersQuery.eq('supervisor_id', userId);
+      schedulesQuery = schedulesQuery.eq('supervisor_id', userId);
     }
 
-    const [tRes, sRes, teachRes] = await Promise.all([trialsQuery, studentsQuery, teachersQuery]);
+    const [tRes, sRes, teachRes, schedRes] = await Promise.all([trialsQuery, studentsQuery, teachersQuery, schedulesQuery]);
 
     if (tRes.data) setRawTrials(tRes.data);
     if (sRes.data) setRawStudents(sRes.data);
@@ -125,6 +123,7 @@ export default function Schedule() {
         setSelectedTeacherId(teachRes.data[0].id);
       }
     }
+    if (schedRes.data) setRawSchedules(schedRes.data);
 
     setLoading(false);
   };
@@ -142,6 +141,13 @@ export default function Schedule() {
     }
     return rawStudents;
   }, [rawStudents, isMaster, selectedSupFilter]);
+
+  const filteredSchedules = useMemo(() => {
+    if (isMaster && selectedSupFilter !== 'all') {
+      return rawSchedules.filter(s => s.supervisor_id === selectedSupFilter);
+    }
+    return rawSchedules;
+  }, [rawSchedules, isMaster, selectedSupFilter]);
 
   const { overdueTrials, todayTrials, tomorrowTrials, billingStudents, conflicts } = useMemo(() => {
     const today = new Date();
@@ -304,6 +310,39 @@ export default function Schedule() {
     }).sort((a, b) => b.activeHours - a.activeHours);
   }, [teachers, filteredStudents]);
 
+  // دوال الجدول الجديد
+  const currentTeacherSchedules = useMemo(() => {
+    return filteredSchedules.filter(s => s.teacher_id === selectedTeacherId);
+  }, [filteredSchedules, selectedTeacherId]);
+
+  const centralScheduleByHour = useMemo(() => {
+    const daySchedules = filteredSchedules.filter(s => s.day_number === selectedCentralDay);
+    const grouped: { [key: string]: any[] } = {};
+    daySchedules.forEach(schedule => {
+      const timePrefix = schedule.time_egypt.substring(0, 5); 
+      if (!grouped[timePrefix]) grouped[timePrefix] = [];
+      grouped[timePrefix].push(schedule);
+    });
+    return Object.keys(grouped).sort().reduce((acc, key) => {
+      acc[key] = grouped[key];
+      return acc;
+    }, {} as { [key: string]: any[] });
+  }, [filteredSchedules, selectedCentralDay]);
+
+  const toggleHourSection = (hour: string) => {
+    setOpenHours(prev => ({ ...prev, [hour]: !prev[hour] }));
+  };
+
+  const formatTimeAMPM = (time24: string) => {
+    if (!time24) return '';
+    const [hourStr, minuteStr] = time24.split(':');
+    let hour = parseInt(hourStr, 10);
+    const ampm = hour >= 12 ? 'PM' : 'AM';
+    hour = hour % 12;
+    hour = hour ? hour : 12; 
+    return `${hour}:${minuteStr} ${ampm}`;
+  };
+
   return (
     <div className="space-y-6 pb-16">
       <style dangerouslySetInnerHTML={{__html: `
@@ -317,7 +356,7 @@ export default function Schedule() {
         </div>
       )}
 
-      {/* شريط الترويسة والفلتر التنفيذي للمدير */}
+      {/* شريط الترويسة */}
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-[#161a22] border border-[#232936] p-4 rounded-xl shadow-sm">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-200">الجدول والمتابعة المركزية 🗓️</h1>
@@ -355,22 +394,30 @@ export default function Schedule() {
         </div>
       </div>
 
-      <div className="flex bg-[#161a22] border border-[#232936] rounded-lg p-1">
+      <div className="flex flex-col sm:flex-row bg-[#161a22] border border-[#232936] rounded-lg p-1 gap-1">
         <button
           onClick={() => setActiveTab('ops')}
           className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${
             activeTab === 'ops' ? 'bg-[#C5A059] text-[#12151c] shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'
           }`}
         >
-          🚀 العمليات اليومية ({filteredTrials.length} ترايل)
+          🚀 العمليات اليومية ({filteredTrials.length})
         </button>
         <button
-          onClick={() => setActiveTab('teachers_roster')}
+          onClick={() => setActiveTab('teacher_schedule')}
           className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${
-            activeTab === 'teachers_roster' ? 'bg-blue-600 text-white shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'
+            activeTab === 'teacher_schedule' ? 'bg-blue-600 text-white shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'
           }`}
         >
-          👨‍🏫 جدول المعلمين ({filteredStudents.length} طالب)
+          👨‍🏫 جدول المعلمين
+        </button>
+        <button
+          onClick={() => setActiveTab('central_schedule')}
+          className={`flex-1 py-2.5 px-4 rounded-md text-sm font-bold transition-all ${
+            activeTab === 'central_schedule' ? 'bg-emerald-600 text-white shadow' : 'text-gray-400 hover:text-white hover:bg-[#1b212b]'
+          }`}
+        >
+          🌐 الجدول المركزي
         </button>
       </div>
 
@@ -566,141 +613,6 @@ export default function Schedule() {
                   </div>
                 )}
               </div>
-            </div>
-          )}
-
-          {activeTab === 'teachers_roster' && (
-            <div className="space-y-6 animate-in fade-in">
-              <div className="bg-[#161a22] border border-[#232936] p-4 rounded-xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                <div className="flex items-center gap-3 w-full sm:w-auto">
-                  <span className="text-lg">👨‍🏫</span>
-                  <label className="text-xs sm:text-sm font-bold text-gray-300 whitespace-nowrap">اختر المعلم لعرض جدوله:</label>
-                  <select
-                    value={selectedTeacherId}
-                    onChange={(e) => setSelectedTeacherId(e.target.value)}
-                    className="flex-1 sm:w-64 bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm outline-none focus:border-blue-500"
-                  >
-                    {teachers.map(t => (
-                      <option key={t.id} value={t.id} className="bg-[#161a22] text-white">{t.full_name}</option>
-                    ))}
-                  </select>
-                </div>
-
-                {currentTeacher && (
-                  <div className="flex flex-wrap gap-2 w-full sm:w-auto">
-                    {currentTeacher.timesheet_link && (
-                      <a href={currentTeacher.timesheet_link} target="_blank" rel="noreferrer" className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white border border-emerald-600/40 px-3 py-2 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5">
-                        <span>📊</span> فتح شيت المتابعة
-                      </a>
-                    )}
-                    {currentTeacher.zoom_link && (
-                      <a href={currentTeacher.zoom_link} target="_blank" rel="noreferrer" className="bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white border border-blue-600/40 px-3 py-2 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5">
-                        <span>📹</span> رابط زووم الدائم
-                      </a>
-                    )}
-                    {currentTeacher.whatsapp_group_link && (
-                      <a href={currentTeacher.whatsapp_group_link} target="_blank" rel="noreferrer" className="bg-[#232936] hover:bg-[#323b4d] text-gray-300 hover:text-white px-3 py-2 rounded-lg text-xs font-bold transition-colors flex items-center gap-1.5">
-                        <span>💬</span> جروب الواتساب
-                      </a>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {currentTeacher && (
-                <div className="bg-[#161a22] border border-[#232936] rounded-xl overflow-hidden transition-all duration-300">
-                  <div className="p-4 cursor-pointer flex justify-between items-center hover:bg-[#1b212b]" onClick={() => toggleSection('tStats')}>
-                    <h3 className="font-bold text-sm text-gray-200">إحصائيات المعلم ({currentTeacher.full_name})</h3>
-                    <span className="text-gray-400 font-bold">{openSections.tStats ? '➖' : '➕'}</span>
-                  </div>
-                  {openSections.tStats && (
-                    <div className="p-4 pt-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 animate-in fade-in">
-                      <div className="bg-[#0d1015] border border-blue-900/50 p-5 rounded-xl">
-                        <div className="text-gray-400 text-xs font-bold mb-1">إجمالي الساعات النشطة شهرياً</div>
-                        <div className="text-3xl font-bold text-blue-400">{teacherAnalytics.activeHours.toFixed(1)} <span className="text-xs text-gray-400 font-normal">ساعة</span></div>
-                      </div>
-                      <div className="bg-[#0d1015] border border-emerald-900/50 p-5 rounded-xl">
-                        <div className="text-gray-400 text-xs font-bold mb-1">الطلاب النشطين حالياً</div>
-                        <div className="text-3xl font-bold text-emerald-400">{teacherAnalytics.activeCount} <span className="text-xs text-gray-400 font-normal">طالب</span></div>
-                      </div>
-                      <div className="bg-[#0d1015] border border-orange-900/50 p-5 rounded-xl">
-                        <div className="text-gray-400 text-xs font-bold mb-1">الطلاب المتوقفين مؤقتاً</div>
-                        <div className="text-3xl font-bold text-orange-400">{teacherAnalytics.pausedCount} <span className="text-xs text-gray-400 font-normal">طالب</span></div>
-                      </div>
-                      <div className="bg-[#0d1015] border border-[#C5A059]/40 p-5 rounded-xl">
-                        <div className="text-gray-400 text-xs font-bold mb-1">مستحقات المعلم التقديرية</div>
-                        <div className="text-3xl font-bold text-[#C5A059]">
-                          {teacherAnalytics.expectedCost.toFixed(2)} <span className="text-xs text-gray-400 font-normal">{currentTeacher.currency || 'USD'}</span>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg overflow-hidden transition-all duration-300">
-                <div className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center cursor-pointer hover:bg-[#1b212b]" onClick={() => toggleSection('tStudents')}>
-                  <h3 className="font-bold text-sm text-gray-200">
-                    قائمة طلاب المعلم: {currentTeacher?.full_name} ({currentTeacherStudents.length})
-                  </h3>
-                  <span className="text-gray-400 font-bold">{openSections.tStudents ? '➖' : '➕'}</span>
-                </div>
-                {openSections.tStudents && (
-                  <div className="overflow-x-auto animate-in fade-in">
-                    <table className="w-full text-right min-w-[700px] text-xs sm:text-sm">
-                      <thead className="bg-[#0d1015] text-[#6B7A90]">
-                        <tr>
-                          <th className="p-4">اسم الطالب / الأسرة</th>
-                          <th className="p-4 text-center">المادة</th>
-                          <th className="p-4 text-center">الحصص (شهري)</th>
-                          <th className="p-4 text-center">مدة الحصة</th>
-                          <th className="p-4 text-center">الساعات الإجمالية</th>
-                          <th className="p-4 text-center">حالة الاشتراك</th>
-                          <th className="p-4 text-center">التواصل</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#232936]">
-                        {currentTeacherStudents.map((st) => {
-                          const hours = ((st.sessions_count || 0) * (st.session_duration || 0)) / 60;
-                          return (
-                            <tr key={st.id} className="hover:bg-[#1b212b]/50">
-                              <td className="p-4 font-bold text-white">
-                                {st.student_name}
-                                {st.age && <span className="text-[10px] text-gray-400 font-normal mr-2">({st.age} سنة)</span>}
-                              </td>
-                              <td className="p-4 text-center text-gray-300">{st.subjects || 'عام'}</td>
-                              <td className="p-4 text-center text-blue-400 font-bold">{st.sessions_count || 0}</td>
-                              <td className="p-4 text-center text-gray-300">{st.session_duration || 0} دقيقة</td>
-                              <td className="p-4 text-center text-emerald-400 font-bold">{hours.toFixed(1)} س</td>
-                              <td className="p-4 text-center">
-                                <span className={`px-2.5 py-1 rounded text-xs font-bold border ${
-                                  st.status === 'active' ? 'bg-emerald-900/30 text-emerald-400 border-emerald-900/50' :
-                                  st.status === 'paused' ? 'bg-orange-900/30 text-orange-400 border-orange-900/50' :
-                                  'bg-red-900/30 text-red-400 border-red-900/50'
-                                }`}>
-                                  {st.status === 'active' ? 'نشط 🟢' : st.status === 'paused' ? 'متوقف 🟠' : 'منسحب 🔴'}
-                                </span>
-                              </td>
-                              <td className="p-4 text-center">
-                                {st.family_group_link ? (
-                                  <a href={st.family_group_link} target="_blank" rel="noreferrer" className="bg-emerald-600/20 text-emerald-400 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-1.5 rounded-lg text-xs font-bold transition-colors inline-block">جروب WhatsApp 💬</a>
-                                ) : (
-                                  <span className="text-gray-500 text-xs">غير مسجل</span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                    {currentTeacherStudents.length === 0 && (
-                      <div className="p-8 text-center text-gray-500 text-sm">
-                        لا يوجد طلاب مسجلين لهذا المعلم حالياً.
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
 
               <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg transition-all duration-300">
                 <div className="p-5 cursor-pointer flex justify-between items-center hover:bg-[#1b212b]" onClick={() => toggleSection('tComparison')}>
@@ -743,6 +655,150 @@ export default function Schedule() {
                         ))}
                       </tbody>
                     </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'teacher_schedule' && (
+            <div className="space-y-6 animate-in fade-in">
+              <div className="bg-[#161a22] border border-[#232936] p-4 rounded-xl flex items-center gap-3">
+                <span className="text-lg">👨‍🏫</span>
+                <label className="text-sm font-bold text-gray-300">اختر المعلم:</label>
+                <select
+                  value={selectedTeacherId}
+                  onChange={(e) => setSelectedTeacherId(e.target.value)}
+                  className="w-64 bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg text-sm outline-none"
+                >
+                  {teachers.map(t => (
+                    <option key={t.id} value={t.id}>{t.full_name}</option>
+                  ))}
+                </select>
+              </div>
+
+              {currentTeacher && (
+                <div className="bg-[#161a22] border border-[#232936] rounded-xl overflow-hidden mb-6">
+                  <div className="p-4 flex justify-between items-center cursor-pointer hover:bg-[#1b212b]" onClick={() => toggleSection('tStats')}>
+                    <h3 className="font-bold text-sm text-gray-200">إحصائيات المعلم ({currentTeacher.full_name})</h3>
+                    <span className="text-gray-400 font-bold">{openSections.tStats ? '➖' : '➕'}</span>
+                  </div>
+                  {openSections.tStats && (
+                    <div className="p-4 pt-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 animate-in fade-in">
+                      <div className="bg-[#0d1015] border border-blue-900/50 p-5 rounded-xl">
+                        <div className="text-gray-400 text-xs font-bold mb-1">إجمالي الساعات النشطة شهرياً</div>
+                        <div className="text-3xl font-bold text-blue-400">{teacherAnalytics.activeHours.toFixed(1)} <span className="text-xs text-gray-400 font-normal">ساعة</span></div>
+                      </div>
+                      <div className="bg-[#0d1015] border border-emerald-900/50 p-5 rounded-xl">
+                        <div className="text-gray-400 text-xs font-bold mb-1">الطلاب النشطين حالياً</div>
+                        <div className="text-3xl font-bold text-emerald-400">{teacherAnalytics.activeCount} <span className="text-xs text-gray-400 font-normal">طالب</span></div>
+                      </div>
+                      <div className="bg-[#0d1015] border border-orange-900/50 p-5 rounded-xl">
+                        <div className="text-gray-400 text-xs font-bold mb-1">الطلاب المتوقفين مؤقتاً</div>
+                        <div className="text-3xl font-bold text-orange-400">{teacherAnalytics.pausedCount} <span className="text-xs text-gray-400 font-normal">طالب</span></div>
+                      </div>
+                      <div className="bg-[#0d1015] border border-[#C5A059]/40 p-5 rounded-xl">
+                        <div className="text-gray-400 text-xs font-bold mb-1">مستحقات المعلم التقديرية</div>
+                        <div className="text-3xl font-bold text-[#C5A059]">
+                          {teacherAnalytics.expectedCost.toFixed(2)} <span className="text-xs text-gray-400 font-normal">{currentTeacher.currency || 'USD'}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                {WEEK_DAYS.map(day => {
+                  const dayClasses = currentTeacherSchedules.filter(s => s.day_number === day.id).sort((a,b) => a.time_egypt.localeCompare(b.time_egypt));
+                  
+                  return (
+                    <div key={day.id} className="bg-[#161a22] border border-[#232936] rounded-xl overflow-hidden flex flex-col">
+                      <div className="bg-[#1b212b] p-3 text-center border-b border-[#232936]">
+                        <h4 className="font-bold text-[#C5A059]">{day.name}</h4>
+                      </div>
+                      <div className="p-3 flex-1 flex flex-col gap-2 min-h-[150px]">
+                        {dayClasses.length === 0 ? (
+                          <div className="flex-1 flex items-center justify-center text-xs text-gray-500">لا توجد حصص</div>
+                        ) : (
+                          dayClasses.map(cls => (
+                            <div key={cls.id} className="bg-[#0d1015] border border-[#232936] p-2.5 rounded-lg hover:border-blue-500/50 transition-colors">
+                              <h5 className="font-bold text-white text-xs mb-1 truncate">{cls.students?.student_name}</h5>
+                              <div className="flex justify-between items-center text-[10px]">
+                                <span className="text-emerald-400 bg-emerald-900/20 px-1.5 py-0.5 rounded">🇪🇬 {formatTimeAMPM(cls.time_egypt)}</span>
+                                <span className="text-blue-400 bg-blue-900/20 px-1.5 py-0.5 rounded">🌍 {formatTimeAMPM(cls.student_local_time)}</span>
+                              </div>
+                              <div className="mt-1 text-[9px] text-gray-500 text-left">{cls.students?.timezone || cls.timezone}</div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'central_schedule' && (
+            <div className="space-y-6 animate-in fade-in">
+              <div className="flex flex-wrap gap-2 bg-[#161a22] border border-[#232936] p-2 rounded-xl">
+                {WEEK_DAYS.map(day => (
+                  <button
+                    key={day.id}
+                    onClick={() => setSelectedCentralDay(day.id)}
+                    className={`flex-1 min-w-[80px] py-2 rounded-lg text-sm font-bold transition-colors ${
+                      selectedCentralDay === day.id ? 'bg-[#C5A059] text-[#12151c]' : 'bg-[#1b212b] text-gray-400 hover:text-white'
+                    }`}
+                  >
+                    {day.name}
+                  </button>
+                ))}
+              </div>
+
+              <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 min-h-[400px]">
+                {Object.keys(centralScheduleByHour).length === 0 ? (
+                  <div className="flex flex-col items-center justify-center h-64 text-gray-500">
+                    <span className="text-4xl mb-3">📭</span>
+                    <p>لا توجد أي حصص مسجلة في هذا اليوم.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {Object.entries(centralScheduleByHour).map(([hour, classes]) => (
+                      <div key={hour} className="border border-[#232936] rounded-lg overflow-hidden">
+                        <div 
+                          className="bg-[#1b212b] p-3 flex justify-between items-center cursor-pointer hover:bg-[#232936] transition-colors"
+                          onClick={() => toggleHourSection(hour)}
+                        >
+                          <div className="flex items-center gap-3">
+                            <span className="bg-[#C5A059]/20 text-[#C5A059] font-bold text-sm px-3 py-1 rounded-md border border-[#C5A059]/30">
+                              الساعة {formatTimeAMPM(hour)} بتوقيت مصر
+                            </span>
+                            <span className="text-xs text-gray-400 font-bold bg-[#0d1015] px-2 py-0.5 rounded-full border border-[#232936]">
+                              {classes.length} حصص
+                            </span>
+                          </div>
+                          <span className="text-gray-400">{openHours[hour] ? '🔽' : '◀️'}</span>
+                        </div>
+
+                        {openHours[hour] && (
+                          <div className="p-3 bg-[#0d1015] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 animate-in fade-in">
+                            {classes.map(cls => (
+                              <div key={cls.id} className="bg-[#161a22] border border-[#232936] p-3 rounded-lg border-r-4 border-r-blue-500">
+                                <h5 className="font-bold text-white text-sm truncate">{cls.students?.student_name}</h5>
+                                <p className="text-xs text-[#C5A059] mt-1 truncate">المعلم: {cls.teachers?.full_name}</p>
+                                <div className="mt-2 flex justify-between items-end">
+                                  <span className="text-[10px] text-gray-400">مدة: {cls.duration} دقيقة</span>
+                                  <span className="text-[10px] text-blue-400 bg-blue-900/20 px-1.5 py-0.5 rounded">
+                                    وقت الطالب: {formatTimeAMPM(cls.student_local_time)} ({cls.timezone || cls.students?.timezone})
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
