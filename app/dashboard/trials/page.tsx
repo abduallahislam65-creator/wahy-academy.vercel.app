@@ -39,6 +39,42 @@ function getEgyptTimeFromLocal(studentTime24: string, uiTimezone: string): strin
   return `${hours.toString().padStart(2, '0')}:${minutesStr}:00`;
 }
 
+// 🕒 أدوات التعامل مع توقيت مصر لتجنب مشاكل فروق التوقيت
+function getEgyptDateString(dateObj: Date = new Date()): string {
+  // يرجع التاريخ بصيغة YYYY-MM-DD بتوقيت مصر
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(dateObj);
+  return `${parts.find(p => p.type === 'year')?.value}-${parts.find(p => p.type === 'month')?.value}-${parts.find(p => p.type === 'day')?.value}`;
+}
+
+const EGYPT_TODAY_STR = getEgyptDateString(new Date());
+
+function getRelativeDateLabel(targetDateStr: string): string {
+  if (!targetDateStr) return '';
+  
+  const today = new Date(new Date().toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
+  today.setHours(0,0,0,0);
+  
+  const target = new Date(targetDateStr);
+  target.setHours(0,0,0,0);
+  
+  const diffTime = target.getTime() - today.getTime();
+  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+  if (diffDays === 0) return 'اليوم';
+  if (diffDays === 1) return 'غداً';
+  if (diffDays === -1) return 'أمس';
+  
+  const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  return days[target.getDay()];
+}
+
+function isDateOverdue(dateStr: string) {
+  if(!dateStr) return false;
+  return dateStr < EGYPT_TODAY_STR; // مقارنة نصوص التواريخ آمنة بصيغة YYYY-MM-DD
+}
+
 // خريطة الأيام للجدولة
 const WEEK_DAYS = [
   { id: 6, name: 'السبت' },
@@ -102,7 +138,8 @@ export default function Trials() {
   const [studentTime, setStudentTime] = useState(''); 
   const [localTime, setLocalTime] = useState(''); 
   const [teacherId, setTeacherId] = useState('');
-  const [trialDate, setTrialDate] = useState('');
+  // 💡 التصحيح: افتراضياً يتم وضع تاريخ اليوم بتوقيت مصر
+  const [trialDate, setTrialDate] = useState(EGYPT_TODAY_STR);
   const [familyGroupLink, setFamilyGroupLink] = useState(''); 
 
   const [loading, setLoading] = useState(false);
@@ -125,7 +162,8 @@ export default function Trials() {
   const [sessionsCount, setSessionsCount] = useState('');
   const [sessionDuration, setSessionDuration] = useState('30');
   const [hourlyRate, setHourlyRate] = useState('');
-  const [subscriptionDate, setSubscriptionDate] = useState(new Date().toISOString().split('T')[0]);
+  // 💡 التصحيح: افتراضياً يتم وضع تاريخ اليوم بتوقيت مصر
+  const [subscriptionDate, setSubscriptionDate] = useState(EGYPT_TODAY_STR);
   const [accountMessage, setAccountMessage] = useState('');
   
   // حالات الجدول التلقائي داخل النافذة (تم التعديل لتشمل أوقاتاً متعددة)
@@ -278,26 +316,25 @@ export default function Trials() {
     });
   };
 
+  // 💡 التصحيح: حساب التواريخ للأيام المحددة يتم بتوقيت مصر وليس متصفح المستخدم
   useEffect(() => {
     if (!trialDay) return;
-    const today = new Date();
-    let targetDate = new Date(today);
+    const cairoNow = new Date(new Date().toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
+    let targetDate = new Date(cairoNow);
+
     if (trialDay === 'غدًا') {
-      targetDate.setDate(today.getDate() + 1);
+      targetDate.setDate(cairoNow.getDate() + 1);
     } else if (trialDay !== 'اليوم') {
       const daysMap: { [key: string]: number } = { 'الأحد':0, 'الإثنين':1, 'الثلاثاء':2, 'الأربعاء':3, 'الخميس':4, 'الجمعة':5, 'السبت':6 };
       const targetDayNum = daysMap[trialDay];
       if (targetDayNum !== undefined) {
-        const currentDayNum = today.getDay();
+        const currentDayNum = cairoNow.getDay();
         let daysToAdd = (targetDayNum - currentDayNum + 7) % 7;
         if (daysToAdd === 0) daysToAdd = 7; 
-        targetDate.setDate(today.getDate() + daysToAdd);
+        targetDate.setDate(cairoNow.getDate() + daysToAdd);
       }
     }
-    const yyyy = targetDate.getFullYear();
-    const mm = String(targetDate.getMonth() + 1).padStart(2, '0');
-    const dd = String(targetDate.getDate()).padStart(2, '0');
-    setTrialDate(`${yyyy}-${mm}-${dd}`);
+    setTrialDate(getEgyptDateString(targetDate));
   }, [trialDay]); 
 
   const fetchInitialData = async () => {
@@ -324,7 +361,7 @@ export default function Trials() {
       .from('trials')
       .select('*, teachers(full_name, gender, zoom_link, whatsapp_group_link), supervisor_id')
       .eq('is_deleted', showTrash)
-      .order('created_at', { ascending: false });
+      .order('trial_date', { ascending: false });
 
     if (!masterStatus) {
       trialsQuery = trialsQuery.eq('supervisor_id', userId);
@@ -565,7 +602,7 @@ export default function Trials() {
       student_name: validatedData.studentInfo,
       subjects: validatedData.subjects || '',
       teacher_id: validatedData.teacherId, 
-      trial_date: validatedData.trialDate || '',
+      trial_date: validatedData.trialDate || EGYPT_TODAY_STR,
       family_group_link: validatedData.familyGroupLink || '',
       created_by_user: currentUser,
       status: 'pending',
@@ -577,18 +614,13 @@ export default function Trials() {
     if (error) {
       showToast('حدث خطأ أثناء الإضافة.', 'error');
     } else {
-      const translateDay = (d: string) => {
-        const m:any = {'اليوم':'today','غدًا':'tomorrow','السبت':'on Saturday','الأحد':'on Sunday','الإثنين':'on Monday','الثلاثاء':'on Tuesday','الأربعاء':'on Wednesday','الخميس':'on Thursday','الجمعة':'on Friday'};
-        return m[d] || 'today';
-      };
-
       const zoomLink = selectedTeacher?.zoom_link || '[يرجى إضافة رابط زووم للمعلم]';
       const titleEn = selectedTeacher?.gender === 'female' ? 'Ms.' : 'Mr.';
       const formattedLocalTime = formatToAMPM(validatedData.localTime || '');
 
       const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${validatedData.studentInfo}\nالمادة: ${validatedData.subjects}\nيوم الحصة: ${trialDay}\nالموعد بتوقيت الطالب: ${validatedData.studentTime}\nالموعد بتوقيتنا: ${formattedLocalTime}\nمناسب مع حضرتك؟`;
       
-      const familyMsg = `You have been scheduled with teacher ${titleEn} ${selectedTeacher?.full_name}, and your session is ${translateDay(trialDay)}, in shaa Allah, at ${validatedData.studentTime} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n${zoomLink}`;
+      const familyMsg = `You have been scheduled with teacher ${titleEn} ${selectedTeacher?.full_name}, and your session is ${trialDay}, in shaa Allah, at ${validatedData.studentTime} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n${zoomLink}`;
       
       setGeneratedMessages({ teacherMsg, familyMsg, teacherWhatsApp: selectedTeacher?.whatsapp_group_link, familyWhatsApp: validatedData.familyGroupLink });
       
@@ -629,13 +661,6 @@ export default function Trials() {
     }
   };
 
-  const getArabicDayName = (dateString: string) => {
-      if (!dateString) return 'اليوم';
-      const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-      const date = new Date(dateString);
-      return days[date.getDay()];
-  };
-
   const handleGenerateSavedMessages = (trial: any) => {
       if (!trial) return;
       
@@ -644,13 +669,12 @@ export default function Trials() {
       const titleEn = teacher?.gender === 'female' ? 'Ms.' : 'Mr.';
       const formattedLocalTime = formatToAMPM(trial.local_time || '');
       
-      const dayAr = getArabicDayName(trial.trial_date);
-      const m:any = {'السبت':'on Saturday','الأحد':'on Sunday','الإثنين':'on Monday','الثلاثاء':'on Tuesday','الأربعاء':'on Wednesday','الخميس':'on Thursday','الجمعة':'on Friday'};
-      const dayEn = m[dayAr] || 'today';
+      // 💡 التصحيح: استخدام دالة تسمية الأيام بدقة بدلاً من اسم اليوم فقط
+      const dayName = getRelativeDateLabel(trial.trial_date);
 
-      const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${trial.student_name}\nالمادة: ${trial.subjects}\nيوم الحصة: ${dayAr}\nالموعد بتوقيت الطالب: ${trial.student_time}\nالموعد بتوقيتنا: ${formattedLocalTime}\nمناسب مع حضرتك؟`;
+      const teacherMsg = `السلام عليكم ورحمة الله وبركاته،\nيوجد حصة تجريبية جديدة:\nالطلاب: ${trial.student_name}\nالمادة: ${trial.subjects}\nيوم الحصة: ${dayName}\nالموعد بتوقيت الطالب: ${trial.student_time}\nالموعد بتوقيتنا: ${formattedLocalTime}\nمناسب مع حضرتك؟`;
       
-      const familyMsg = `You have been scheduled with teacher ${titleEn} ${teacher?.full_name || 'N/A'}, and your session is ${dayEn}, in shaa Allah, at ${trial.student_time} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n${zoomLink}`;
+      const familyMsg = `You have been scheduled with teacher ${titleEn} ${teacher?.full_name || 'N/A'}, and your session is ${dayName}, in shaa Allah, at ${trial.student_time} your time. Please join using the permanent link below — this link will be used for all future sessions👇\n${zoomLink}`;
 
       setViewingMessages({
           teacherMsg, 
@@ -953,14 +977,6 @@ export default function Trials() {
     printWindow.document.write(htmlContent);
     printWindow.document.close();
     showToast('تم حفظ الفاتورة وطباعتها بنجاح 📄', 'success');
-  };
-
-  const isOverdue = (dateStr: string) => {
-    if(!dateStr) return false;
-    const tDate = new Date(dateStr);
-    const today = new Date();
-    today.setHours(0,0,0,0);
-    return tDate < today;
   };
 
   return (
@@ -1310,7 +1326,37 @@ export default function Trials() {
                 </thead>
                 <tbody className="divide-y divide-[#232936]">
                   {paginatedTrials.map((trial) => {
-                    const overdue = trial.status === 'pending' && isOverdue(trial.trial_date) && !showTrash;
+                    // 👇 التصحيح: استخدام دوال الوقت الدقيقة لتقييم حالة الترايل (اليوم/غداً/متأخر)
+                    const isOverdueNow = trial.status === 'pending' && (!trial.trial_date || trial.trial_date < getEgyptDateString()) && !showTrash;
+                    
+                    let displayDayStr = '';
+                    if (trial.trial_date) {
+                      const todayStr = getEgyptDateString();
+                      
+                      // حساب تاريخ الغد
+                      const tomorrowObj = new Date(new Date().toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
+                      tomorrowObj.setDate(tomorrowObj.getDate() + 1);
+                      const tomorrowStr = getEgyptDateString(tomorrowObj);
+                      
+                      // حساب تاريخ الأمس
+                      const yesterdayObj = new Date(new Date().toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
+                      yesterdayObj.setDate(yesterdayObj.getDate() - 1);
+                      const yesterdayStr = getEgyptDateString(yesterdayObj);
+
+                      if (trial.trial_date === todayStr) {
+                        displayDayStr = 'اليوم';
+                      } else if (trial.trial_date === tomorrowStr) {
+                        displayDayStr = 'غداً';
+                      } else if (trial.trial_date === yesterdayStr) {
+                        displayDayStr = 'أمس';
+                      } else {
+                        // طباعة اسم اليوم لباقي التواريخ
+                        const daysMap = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+                        const d = new Date(trial.trial_date);
+                        displayDayStr = daysMap[d.getDay()];
+                      }
+                    }
+
                     return (
                       <tr key={trial.id} className={`hover:bg-[#1b212b]/50 ${selectedTrials.includes(trial.id) ? 'bg-[#C5A059]/10' : ''}`}>
                         <td className="p-4 text-center">
@@ -1331,11 +1377,12 @@ export default function Trials() {
                           </span>
                           {trial.teachers?.full_name}
                         </td>
-                        <td className={`p-4 font-semibold whitespace-nowrap ${overdue ? 'text-red-400' : 'text-gray-300'}`}>
+                        <td className={`p-4 font-semibold whitespace-nowrap ${isOverdueNow ? 'text-red-400' : 'text-gray-300'}`}>
+                          {displayDayStr && <span className="bg-[#232936] px-2 py-0.5 rounded text-[10px] ml-2 text-white">{displayDayStr}</span>}
                           {trial.trial_date} <br/>
                           <span className="text-[10px] text-gray-400">{formatToAMPM(trial.local_time)}</span>
                           {trial.student_time && <span className="text-[10px] text-gray-500 block">({trial.student_time})</span>}
-                          {overdue && <span className="text-[10px] sm:text-xs block text-red-400 font-bold">⚠️ متأخر</span>}
+                          {isOverdueNow && <span className="text-[10px] sm:text-xs block text-red-400 font-bold">⚠️ متأخر</span>}
                         </td>
                         <td className="p-4 text-center whitespace-nowrap">
                           {trial.status === 'pending' && <span className="bg-blue-900/40 text-blue-400 px-2 py-1 rounded text-xs font-bold border border-blue-900/50">في الانتظار</span>}
@@ -1712,3 +1759,7 @@ export default function Trials() {
     </div>
   );
 }
+هذا هو الكود المحدث في صفحة الترايلز ولكنه لم يعالج مشكلة 
+اليوم 
+وغدًا 
+والمتأخر هل يمكنك أن تحلل المشكلة لماذا لم تعالج المشكلة على الرغم من أنني وضعت الكود الخاص بك
