@@ -4,6 +4,53 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { createBrowserClient } from '@supabase/ssr';
 import { z } from 'zod'; 
 
+// ==========================================
+// ⚙️ محرك الوقت الذكي (Time Engine) 
+// ==========================================
+const TIMEZONE_MAP: Record<string, string> = {
+  'EST': 'America/New_York',
+  'CST': 'America/Chicago',
+  'MST 9': 'America/Denver',
+  'MST 10': 'America/Phoenix',
+  'PST': 'America/Los_Angeles',
+  'UK': 'Europe/London',
+  'KSA': 'Asia/Riyadh',
+  'EGYPT': 'Africa/Cairo'
+};
+
+function getEgyptTimeFromLocal(studentTime24: string, uiTimezone: string): string {
+  if (!studentTime24 || !uiTimezone) return '';
+  const ianaZone = TIMEZONE_MAP[uiTimezone] || 'Africa/Cairo';
+  
+  const now = new Date();
+  const cairoDate = new Date(now.toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
+  const studentDate = new Date(now.toLocaleString('en-US', { timeZone: ianaZone }));
+  
+  const diffHours = (cairoDate.getTime() - studentDate.getTime()) / (1000 * 60 * 60);
+
+  const [hoursStr, minutesStr] = studentTime24.split(':');
+  let hours = parseInt(hoursStr, 10);
+  hours = Math.round(hours + diffHours);
+
+  if (hours >= 24) hours -= 24;
+  if (hours < 0) hours += 24;
+
+  // نضيف الثواني (:00) ليتوافق مع نوع الحقل TIME في قاعدة البيانات
+  return `${hours.toString().padStart(2, '0')}:${minutesStr}:00`;
+}
+
+// خريطة الأيام للجدولة
+const WEEK_DAYS = [
+  { id: 6, name: 'السبت' },
+  { id: 0, name: 'الأحد' },
+  { id: 1, name: 'الإثنين' },
+  { id: 2, name: 'الثلاثاء' },
+  { id: 3, name: 'الأربعاء' },
+  { id: 4, name: 'الخميس' },
+  { id: 5, name: 'الجمعة' }
+];
+// ==========================================
+
 const trialSchema = z.object({
   studentInfo: z.string()
     .min(3, { message: 'اسم الطالب يجب أن يكون 3 حروف على الأقل' })
@@ -71,6 +118,9 @@ export default function Trials() {
   
   const [activeTeacherStats, setActiveTeacherStats] = useState<{students: number, hours: number, trials: number} | null>(null);
 
+  // ==========================================
+  // حالات نافذة تأكيد الاشتراك والجدولة الجديدة
+  // ==========================================
   const [subscribingTrial, setSubscribingTrial] = useState<any>(null);
   const [sessionsCount, setSessionsCount] = useState('');
   const [sessionDuration, setSessionDuration] = useState('30');
@@ -78,6 +128,12 @@ export default function Trials() {
   const [subscriptionDate, setSubscriptionDate] = useState(new Date().toISOString().split('T')[0]);
   const [accountMessage, setAccountMessage] = useState('');
   
+  // حالات الجدول التلقائي داخل النافذة
+  const [studentTimezone, setStudentTimezone] = useState('EST');
+  const [scheduleLocalTime, setScheduleLocalTime] = useState('');
+  const [scheduleDays, setScheduleDays] = useState<number[]>([]);
+  // ==========================================
+
   const [invoiceData, setInvoiceData] = useState<any>(null);
   const [isSavingInvoice, setIsSavingInvoice] = useState(false);
 
@@ -668,10 +724,20 @@ export default function Trials() {
     }
   };
 
+  const toggleScheduleDay = (id: number) => {
+    setScheduleDays(prev => prev.includes(id) ? prev.filter(d => d !== id) : [...prev, id]);
+  };
+
+  // ==========================================
+  // دالة تأكيد الاشتراك + إضافة الجدول (Dual Insertion)
+  // ==========================================
   const handleConfirmSubscription = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sessionsCount || !hourlyRate) return showToast('يرجى إكمال التفاصيل المالية', 'error');
+    if (scheduleDays.length === 0) return showToast('يرجى تحديد أيام الحصص في الجدول', 'error');
+    if (!scheduleLocalTime) return showToast('يرجى تحديد وقت الحصة للطالب', 'error');
     
+    // 1. إضافة الطالب في جدول students
     const { data: insertedStudents, error: studentError } = await supabase.from('students').insert([{
       supervisor_id: currentUserId || null, 
       student_name: subscribingTrial.student_name || 'بدون اسم',
@@ -686,6 +752,7 @@ export default function Trials() {
       hourly_rate: parseFloat(hourlyRate),
       billing_status: 'paid',
       status: 'active',
+      timezone: studentTimezone, // حفظ المنطقة الزمنية
       is_deleted: false
     }]).select();
 
@@ -696,15 +763,45 @@ export default function Trials() {
 
     const newStudent = insertedStudents[0];
 
+    // 2. تحديث حالة الترايل إلى نجاح
     await supabase.from('trials').update({ 
       status: 'success',
       student_id: newStudent.id,
       sessions_count: parseInt(sessionsCount),
       session_duration: parseInt(sessionDuration),
       hourly_rate: parseFloat(hourlyRate),
-      subscription_date: subscriptionDate
+      subscription_date: subscriptionDate,
+      timezone: studentTimezone // لتحديث المنطقة الزمنية للترايل القديم
     }).eq('id', subscribingTrial.id);
+
+    // 3. الأتمتة المزدوجة: توزيع الحصص على جدول schedules
+    const timeEgypt = getEgyptTimeFromLocal(scheduleLocalTime, studentTimezone);
     
+    const schedulePayload = scheduleDays.map(dayId => {
+      const dayObj = WEEK_DAYS.find(d => d.id === dayId);
+      return {
+          student_id: newStudent.id,
+          teacher_id: subscribingTrial.teacher_id,
+          supervisor_id: currentUserId || null,
+          day_of_week: dayObj?.name || 'غير محدد',
+          day_number: dayId,
+          time_egypt: timeEgypt,
+          student_local_time: scheduleLocalTime,
+          duration: parseInt(sessionDuration),
+          timezone: studentTimezone,
+          is_active: true
+      };
+    });
+
+    const { error: scheduleError } = await supabase.from('schedules').insert(schedulePayload);
+    if (scheduleError) {
+      console.error("Schedule Error:", scheduleError);
+      showToast('تمت إضافة الطالب ولكن حدث خطأ في الجدول!', 'error');
+    } else {
+      showToast('تم الاشتراك وجدولة الحصص بنجاح! 🎉', 'success');
+    }
+    
+    // إنشاء رسالة الحسابات
     const titleAr = subscribingTrial.teachers?.gender === 'female' ? 'أستاذة' : 'أستاذ';
     const msg = `🍀 اسم الأسرة:  ${subscribingTrial.student_name}\n🍀 المعلم: ${titleAr} ${subscribingTrial.teachers?.full_name}\n🍀 عدد الحصص: ${sessionsCount} (شهري)\n🍀 مدة كل حصة: ${sessionDuration} دقيقة\n🍀 سعر الساعه: ${hourlyRate}\n🍀 تاريخ الاشتراك: ${new Date(subscriptionDate).toLocaleDateString('en-GB')}`;
     
@@ -719,10 +816,16 @@ export default function Trials() {
     });
 
     setAccountMessage(msg);
+    
+    // تفريغ البيانات لضمان عدم تداخلها
     setSubscribingTrial(null);
-    showToast('تم الاشتراك وإنشاء ملف الطالب بنجاح! 🎉', 'success');
+    setScheduleDays([]);
+    setScheduleLocalTime('');
+    setStudentTimezone('EST');
+
     fetchTrialsData(currentUserId, isMaster); 
   };
+  // ==========================================
 
   const handleFailTrial = async (trialId: string) => {
     if(confirm('هل أنت متأكد أن الترايل لم ينجح؟')) {
@@ -1247,7 +1350,19 @@ export default function Trials() {
                               
                               {trial.status === 'pending' && (
                                 <>
-                                  <button onClick={() => setSubscribingTrial(trial)} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">نجح 🍀</button>
+                                  <button onClick={() => {
+                                    setSubscribingTrial(trial);
+                                    // محاولة استنتاج الوقت من الترايل إن وجد
+                                    if(trial.student_time) {
+                                      const match = trial.student_time.match(/(\d+):(\d+)/);
+                                      if(match) {
+                                          let hr = parseInt(match[1]);
+                                          if(trial.student_time.toLowerCase().includes('pm') && hr !== 12) hr += 12;
+                                          if(trial.student_time.toLowerCase().includes('am') && hr === 12) hr = 0;
+                                          setScheduleLocalTime(`${hr.toString().padStart(2, '0')}:${match[2]}`);
+                                      }
+                                    }
+                                  }} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">نجح 🍀</button>
                                   <button onClick={() => handleFailTrial(trial.id)} className="bg-orange-600/20 hover:bg-orange-600 text-orange-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">فشل ❌</button>
                                 </>
                               )}
@@ -1453,32 +1568,83 @@ export default function Trials() {
 
       {subscribingTrial && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
-          <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-lg shadow-[0_0_30px_rgba(197,160,89,0.3)]">
-            <h2 className="text-xl font-bold text-[#C5A059] mb-4 text-center">تأكيد اشتراك الأسرة 🍀</h2>
-            <form onSubmit={handleConfirmSubscription} className="space-y-4">
-              <div className="flex gap-4">
-                <div className="w-1/2">
-                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">عدد الحصص شهرياً</label>
-                  <input type="number" value={sessionsCount} onChange={(e) => setSessionsCount(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm" required />
-                </div>
-                <div className="w-1/2">
-                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">مدة الحصة</label>
-                  <input type="number" value={sessionDuration} onChange={(e) => setSessionDuration(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm" required />
+          <div className="bg-[#161a22] border border-[#C5A059] rounded-2xl p-6 w-full max-w-2xl shadow-[0_0_30px_rgba(197,160,89,0.3)] max-h-[95vh] overflow-y-auto animate-in zoom-in-95 duration-200">
+            <h2 className="text-xl font-bold text-[#C5A059] mb-4 text-center">تأكيد اشتراك الأسرة وجدولة الحصص 🍀</h2>
+            <form onSubmit={handleConfirmSubscription} className="space-y-5">
+              
+              {/* القسم الأول: التفاصيل المالية */}
+              <div className="bg-[#0d1015] border border-[#232936] p-4 rounded-xl space-y-4">
+                <h3 className="text-sm font-bold text-white flex items-center gap-2"><span className="text-emerald-400">💰</span> التفاصيل المالية</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-[#9BA5B5] text-xs font-bold mb-2">عدد الحصص شهرياً</label>
+                    <input type="number" value={sessionsCount} onChange={(e) => setSessionsCount(e.target.value)} className="w-full bg-[#1b212b] border border-[#232936] text-white px-4 py-2 rounded-lg text-sm" required />
+                  </div>
+                  <div>
+                    <label className="block text-[#9BA5B5] text-xs font-bold mb-2">مدة الحصة</label>
+                    <input type="number" value={sessionDuration} onChange={(e) => setSessionDuration(e.target.value)} className="w-full bg-[#1b212b] border border-[#232936] text-white px-4 py-2 rounded-lg text-sm" required />
+                  </div>
+                  <div>
+                    <label className="block text-[#9BA5B5] text-xs font-bold mb-2">سعر الساعة</label>
+                    <input type="number" step="0.5" value={hourlyRate} onChange={(e) => setHourlyRate(e.target.value)} className="w-full bg-[#1b212b] border border-[#232936] text-white px-4 py-2 rounded-lg text-sm" dir="ltr" required />
+                  </div>
+                  <div>
+                    <label className="block text-[#9BA5B5] text-xs font-bold mb-2">تاريخ الاشتراك</label>
+                    <input type="date" value={subscriptionDate} onChange={(e) => setSubscriptionDate(e.target.value)} className="w-full bg-[#1b212b] border border-[#232936] text-white px-4 py-2 rounded-lg text-sm" required />
+                  </div>
                 </div>
               </div>
-              <div className="flex gap-4">
-                <div className="w-1/2">
-                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">سعر الساعة</label>
-                  <input type="number" step="0.5" value={hourlyRate} onChange={(e) => setHourlyRate(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm" dir="ltr" required />
+
+              {/* القسم الثاني: إعدادات الجدول الآلي */}
+              <div className="bg-[#1b212b]/50 border border-blue-900/50 p-4 rounded-xl space-y-4 relative overflow-hidden">
+                <div className="absolute top-0 right-0 w-1.5 h-full bg-blue-500"></div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2"><span className="text-blue-400">⏱️</span> إعدادات الجدول التلقائي</h3>
+                <p className="text-[10px] text-gray-400 mb-2">سيتم إضافة الطالب لجدول المعلم والجدول المركزي فوراً بعد الحفظ.</p>
+                
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+                  <div>
+                    <label className="block text-[#9BA5B5] text-xs font-bold mb-2">المنطقة الزمنية للطالب</label>
+                    <select value={studentTimezone} onChange={(e) => setStudentTimezone(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg text-sm outline-none focus:border-blue-500">
+                      <option value="EST">EST - شرق أمريكا</option>
+                      <option value="CST">CST - وسط أمريكا</option>
+                      <option value="MST 9">MST 9 - الجبلي (متغير صيفاً)</option>
+                      <option value="MST 10">MST 10 - أريزونا (ثابت)</option>
+                      <option value="PST">PST - المحيط الهادئ</option>
+                      <option value="UK">UK - بريطانيا</option>
+                      <option value="KSA">KSA - السعودية</option>
+                      <option value="EGYPT">EGYPT - مصر</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[#9BA5B5] text-xs font-bold mb-2">وقت الحصة (بتوقيت الطالب المختار)</label>
+                    <input type="time" value={scheduleLocalTime} onChange={(e) => setScheduleLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg text-sm focus:border-blue-500" dir="ltr" required />
+                  </div>
                 </div>
-                <div className="w-1/2">
-                  <label className="block text-[#9BA5B5] text-xs sm:text-sm font-bold mb-2">تاريخ الاشتراك</label>
-                  <input type="date" value={subscriptionDate} onChange={(e) => setSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2.5 rounded-lg text-sm" required />
+
+                <div>
+                  <label className="block text-[#9BA5B5] text-xs font-bold mb-2">أيام الحصص في الأسبوع</label>
+                  <div className="flex flex-wrap gap-2">
+                    {WEEK_DAYS.map(day => (
+                      <button
+                        key={day.id}
+                        type="button"
+                        onClick={() => toggleScheduleDay(day.id)}
+                        className={`px-3 py-2 rounded-lg text-xs font-bold transition-all border ${
+                          scheduleDays.includes(day.id) 
+                            ? 'bg-blue-600 text-white border-blue-500 shadow-md' 
+                            : 'bg-[#0d1015] text-gray-400 border-[#232936] hover:border-gray-500'
+                        }`}
+                      >
+                        {scheduleDays.includes(day.id) ? '✓ ' : ''}{day.name}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
+
               <div className="flex gap-3 mt-6">
-                <button type="submit" className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-lg text-sm">تأكيد الاشتراك</button>
-                <button type="button" onClick={() => setSubscribingTrial(null)} className="flex-1 bg-gray-700 hover:bg-gray-600 text-white font-bold py-2.5 rounded-lg text-sm">إلغاء</button>
+                <button type="submit" className="flex-1 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-bold py-3 rounded-lg text-sm shadow-lg">تأكيد وأتمتة الجدول 🚀</button>
+                <button type="button" onClick={() => setSubscribingTrial(null)} className="flex-1 bg-gray-700 hover:bg-gray-600 text-white font-bold py-3 rounded-lg text-sm">إلغاء</button>
               </div>
             </form>
           </div>
