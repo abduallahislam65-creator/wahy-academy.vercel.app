@@ -128,10 +128,10 @@ export default function Trials() {
   const [subscriptionDate, setSubscriptionDate] = useState(new Date().toISOString().split('T')[0]);
   const [accountMessage, setAccountMessage] = useState('');
   
-  // حالات الجدول التلقائي داخل النافذة
+  // حالات الجدول التلقائي داخل النافذة (تم التعديل لتشمل أوقاتاً متعددة)
   const [studentTimezone, setStudentTimezone] = useState('EST');
-  const [scheduleLocalTime, setScheduleLocalTime] = useState('');
   const [scheduleDays, setScheduleDays] = useState<number[]>([]);
+  const [scheduleTimes, setScheduleTimes] = useState<{ [key: number]: string }>({}); // <-- التعديل هنا: وقت لكل يوم
   // ==========================================
 
   const [invoiceData, setInvoiceData] = useState<any>(null);
@@ -735,7 +735,10 @@ export default function Trials() {
     e.preventDefault();
     if (!sessionsCount || !hourlyRate) return showToast('يرجى إكمال التفاصيل المالية', 'error');
     if (scheduleDays.length === 0) return showToast('يرجى تحديد أيام الحصص في الجدول', 'error');
-    if (!scheduleLocalTime) return showToast('يرجى تحديد وقت الحصة للطالب', 'error');
+    
+    // التعديل الذكي: التحقق من إدخال الوقت لكل يوم تم اختياره
+    const hasMissingTimes = scheduleDays.some(day => !scheduleTimes[day]);
+    if (hasMissingTimes) return showToast('يرجى تحديد وقت لكل يوم من الأيام المختارة', 'error');
     
     // 1. إضافة الطالب في جدول students
     const { data: insertedStudents, error: studentError } = await supabase.from('students').insert([{
@@ -774,11 +777,12 @@ export default function Trials() {
       timezone: studentTimezone // لتحديث المنطقة الزمنية للترايل القديم
     }).eq('id', subscribingTrial.id);
 
-    // 3. الأتمتة المزدوجة: توزيع الحصص على جدول schedules
-    const timeEgypt = getEgyptTimeFromLocal(scheduleLocalTime, studentTimezone);
-    
+    // 3. الأتمتة المزدوجة: توزيع الحصص على جدول schedules بمرونة كاملة لكل يوم بوقته
     const schedulePayload = scheduleDays.map(dayId => {
       const dayObj = WEEK_DAYS.find(d => d.id === dayId);
+      const dailyLocalTime = scheduleTimes[dayId]; // أخذ الوقت الخاص بهذا اليوم تحديداً
+      const timeEgypt = getEgyptTimeFromLocal(dailyLocalTime, studentTimezone);
+      
       return {
           student_id: newStudent.id,
           teacher_id: subscribingTrial.teacher_id,
@@ -786,7 +790,7 @@ export default function Trials() {
           day_of_week: dayObj?.name || 'غير محدد',
           day_number: dayId,
           time_egypt: timeEgypt,
-          student_local_time: scheduleLocalTime,
+          student_local_time: dailyLocalTime,
           duration: parseInt(sessionDuration),
           timezone: studentTimezone,
           is_active: true
@@ -820,7 +824,7 @@ export default function Trials() {
     // تفريغ البيانات لضمان عدم تداخلها
     setSubscribingTrial(null);
     setScheduleDays([]);
-    setScheduleLocalTime('');
+    setScheduleTimes({}); // مسح كل الأوقات
     setStudentTimezone('EST');
 
     fetchTrialsData(currentUserId, isMaster); 
@@ -1352,16 +1356,7 @@ export default function Trials() {
                                 <>
                                   <button onClick={() => {
                                     setSubscribingTrial(trial);
-                                    // محاولة استنتاج الوقت من الترايل إن وجد
-                                    if(trial.student_time) {
-                                      const match = trial.student_time.match(/(\d+):(\d+)/);
-                                      if(match) {
-                                          let hr = parseInt(match[1]);
-                                          if(trial.student_time.toLowerCase().includes('pm') && hr !== 12) hr += 12;
-                                          if(trial.student_time.toLowerCase().includes('am') && hr === 12) hr = 0;
-                                          setScheduleLocalTime(`${hr.toString().padStart(2, '0')}:${match[2]}`);
-                                      }
-                                    }
+                                    setScheduleTimes({}); // تهيئة وتفريغ الأوقات قبل الفتح
                                   }} className="bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">نجح 🍀</button>
                                   <button onClick={() => handleFailTrial(trial.id)} className="bg-orange-600/20 hover:bg-orange-600 text-orange-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">فشل ❌</button>
                                 </>
@@ -1595,40 +1590,41 @@ export default function Trials() {
                 </div>
               </div>
 
-              {/* القسم الثاني: إعدادات الجدول الآلي */}
+              {/* القسم الثاني: إعدادات الجدول الآلي الشامل */}
               <div className="bg-[#1b212b]/50 border border-blue-900/50 p-4 rounded-xl space-y-4 relative overflow-hidden">
                 <div className="absolute top-0 right-0 w-1.5 h-full bg-blue-500"></div>
                 <h3 className="text-sm font-bold text-white flex items-center gap-2"><span className="text-blue-400">⏱️</span> إعدادات الجدول التلقائي</h3>
                 <p className="text-[10px] text-gray-400 mb-2">سيتم إضافة الطالب لجدول المعلم والجدول المركزي فوراً بعد الحفظ.</p>
                 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
-                  <div>
-                    <label className="block text-[#9BA5B5] text-xs font-bold mb-2">المنطقة الزمنية للطالب</label>
-                    <select value={studentTimezone} onChange={(e) => setStudentTimezone(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg text-sm outline-none focus:border-blue-500">
-                      <option value="EST">EST - شرق أمريكا</option>
-                      <option value="CST">CST - وسط أمريكا</option>
-                      <option value="MST 9">MST 9 - الجبلي (متغير صيفاً)</option>
-                      <option value="MST 10">MST 10 - أريزونا (ثابت)</option>
-                      <option value="PST">PST - المحيط الهادئ</option>
-                      <option value="UK">UK - بريطانيا</option>
-                      <option value="KSA">KSA - السعودية</option>
-                      <option value="EGYPT">EGYPT - مصر</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[#9BA5B5] text-xs font-bold mb-2">وقت الحصة (بتوقيت الطالب المختار)</label>
-                    <input type="time" value={scheduleLocalTime} onChange={(e) => setScheduleLocalTime(e.target.value)} className="w-full bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg text-sm focus:border-blue-500" dir="ltr" required />
-                  </div>
+                <div className="mb-4">
+                  <label className="block text-[#9BA5B5] text-xs font-bold mb-2">المنطقة الزمنية للطالب</label>
+                  <select value={studentTimezone} onChange={(e) => setStudentTimezone(e.target.value)} className="w-full sm:w-1/2 bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg text-sm outline-none focus:border-blue-500">
+                    <option value="EST">EST - شرق أمريكا</option>
+                    <option value="CST">CST - وسط أمريكا</option>
+                    <option value="MST 9">MST 9 - الجبلي (متغير صيفاً)</option>
+                    <option value="MST 10">MST 10 - أريزونا (ثابت)</option>
+                    <option value="PST">PST - المحيط الهادئ</option>
+                    <option value="UK">UK - بريطانيا</option>
+                    <option value="KSA">KSA - السعودية</option>
+                    <option value="EGYPT">EGYPT - مصر</option>
+                  </select>
                 </div>
 
                 <div>
-                  <label className="block text-[#9BA5B5] text-xs font-bold mb-2">أيام الحصص في الأسبوع</label>
-                  <div className="flex flex-wrap gap-2">
+                  <label className="block text-[#9BA5B5] text-xs font-bold mb-2">أيام وأوقات الحصص</label>
+                  <div className="flex flex-wrap gap-2 mb-4">
                     {WEEK_DAYS.map(day => (
                       <button
                         key={day.id}
                         type="button"
-                        onClick={() => toggleScheduleDay(day.id)}
+                        onClick={() => {
+                          toggleScheduleDay(day.id);
+                          if (scheduleDays.includes(day.id)) {
+                            const newTimes = {...scheduleTimes};
+                            delete newTimes[day.id];
+                            setScheduleTimes(newTimes);
+                          }
+                        }}
                         className={`px-3 py-2 rounded-lg text-xs font-bold transition-all border ${
                           scheduleDays.includes(day.id) 
                             ? 'bg-blue-600 text-white border-blue-500 shadow-md' 
@@ -1639,6 +1635,27 @@ export default function Trials() {
                       </button>
                     ))}
                   </div>
+
+                  {scheduleDays.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-3 bg-[#0d1015] border border-[#232936] rounded-lg">
+                      {scheduleDays.map(dayId => {
+                        const dayName = WEEK_DAYS.find(d => d.id === dayId)?.name;
+                        return (
+                          <div key={dayId} className="flex flex-col gap-1">
+                            <label className="text-[10px] text-blue-400 font-bold">وقت يوم {dayName}</label>
+                            <input 
+                              type="time" 
+                              value={scheduleTimes[dayId] || ''} 
+                              onChange={(e) => setScheduleTimes({...scheduleTimes, [dayId]: e.target.value})} 
+                              className="w-full bg-[#1b212b] border border-[#232936] text-white px-2 py-1.5 rounded text-xs focus:border-blue-500" 
+                              dir="ltr" 
+                              required 
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
