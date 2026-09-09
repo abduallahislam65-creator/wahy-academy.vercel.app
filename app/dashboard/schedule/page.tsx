@@ -128,6 +128,8 @@ export default function Schedule() {
     setLoading(false);
   };
 
+  // --- الفلاتر المركزية المحدثة ---
+
   const filteredTrials = useMemo(() => {
     if (isMaster && selectedSupFilter !== 'all') {
       return rawTrials.filter(t => t.supervisor_id === selectedSupFilter);
@@ -149,6 +151,27 @@ export default function Schedule() {
     return rawSchedules;
   }, [rawSchedules, isMaster, selectedSupFilter]);
 
+  // التصحيح 1: فلترة المعلمين بناءً على المشرف المختار للمدير لمنع ظهور بيانات فارغة
+  const filteredTeachers = useMemo(() => {
+    if (isMaster && selectedSupFilter !== 'all') {
+      return teachers.filter(t => t.supervisor_id === selectedSupFilter);
+    }
+    return teachers;
+  }, [teachers, isMaster, selectedSupFilter]);
+
+  // التصحيح 2: حل مشكلة علوق القائمة المنسدلة عند تغيير المشرف
+  useEffect(() => {
+    if (filteredTeachers.length > 0) {
+      const currentExists = filteredTeachers.some(t => t.id === selectedTeacherId);
+      if (!currentExists) {
+        setSelectedTeacherId(filteredTeachers[0].id);
+      }
+    } else {
+      setSelectedTeacherId('');
+    }
+  }, [filteredTeachers, selectedTeacherId]);
+
+  // --- إحصائيات غرفة العمليات (الرادار) ---
   const { overdueTrials, todayTrials, tomorrowTrials, billingStudents, conflicts } = useMemo(() => {
     const today = new Date();
     today.setHours(0,0,0,0);
@@ -205,6 +228,7 @@ export default function Schedule() {
     return { overdueTrials: overdue, todayTrials: tToday, tomorrowTrials: tTomorrow, billingStudents: dueStudents, conflicts: conflictNames };
   }, [filteredTrials, filteredStudents]);
 
+  // --- دوال أزرار التواصل والتحديث ---
   const sendToWhatsApp = (text: string, link: string) => {
     navigator.clipboard.writeText(text);
     if(link && link.includes('http')) {
@@ -258,9 +282,10 @@ export default function Schedule() {
     }
   };
 
+  // --- دوال تحليل المعلمين والجداول ---
   const currentTeacher = useMemo(() => {
-    return teachers.find(t => t.id === selectedTeacherId) || teachers[0];
-  }, [teachers, selectedTeacherId]);
+    return filteredTeachers.find(t => t.id === selectedTeacherId) || filteredTeachers[0];
+  }, [filteredTeachers, selectedTeacherId]);
 
   const currentTeacherStudents = useMemo(() => {
     if (!currentTeacher) return [];
@@ -290,8 +315,9 @@ export default function Schedule() {
     return { activeHours, activeCount, pausedCount, stoppedCount, expectedCost };
   }, [currentTeacherStudents, currentTeacher]);
 
+  // التصحيح 3: استخدام filteredTeachers لجدول المقارنات لكي لا تظهر أصفار المشرفين الآخرين
   const allTeachersWorkload = useMemo(() => {
-    return teachers.map(t => {
+    return filteredTeachers.map(t => {
       const tStudents = filteredStudents.filter(s => s.teacher_id === t.id);
       let hours = 0;
       let activeStudents = 0;
@@ -308,17 +334,21 @@ export default function Schedule() {
         totalAssigned: tStudents.length
       };
     }).sort((a, b) => b.activeHours - a.activeHours);
-  }, [teachers, filteredStudents]);
+  }, [filteredTeachers, filteredStudents]);
 
   // دوال الجدول الجديد
   const currentTeacherSchedules = useMemo(() => {
     return filteredSchedules.filter(s => s.teacher_id === selectedTeacherId);
   }, [filteredSchedules, selectedTeacherId]);
 
+  // الجدول المركزي مع التصحيح 4 (حماية ضد الانهيار)
   const centralScheduleByHour = useMemo(() => {
     const daySchedules = filteredSchedules.filter(s => s.day_number === selectedCentralDay);
     const grouped: { [key: string]: any[] } = {};
     daySchedules.forEach(schedule => {
+       // حماية: إذا لم يكن هناك وقت مسجل، تخطَ هذه الحصة
+      if(!schedule.time_egypt) return;
+
       const timePrefix = schedule.time_egypt.substring(0, 5); 
       if (!grouped[timePrefix]) grouped[timePrefix] = [];
       grouped[timePrefix].push(schedule);
@@ -671,7 +701,7 @@ export default function Schedule() {
                   onChange={(e) => setSelectedTeacherId(e.target.value)}
                   className="w-64 bg-[#0d1015] border border-[#232936] text-white px-4 py-2 rounded-lg text-sm outline-none"
                 >
-                  {teachers.map(t => (
+                  {filteredTeachers.map(t => (
                     <option key={t.id} value={t.id}>{t.full_name}</option>
                   ))}
                 </select>
@@ -710,7 +740,7 @@ export default function Schedule() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                 {WEEK_DAYS.map(day => {
-                  const dayClasses = currentTeacherSchedules.filter(s => s.day_number === day.id).sort((a,b) => a.time_egypt.localeCompare(b.time_egypt));
+                  const dayClasses = currentTeacherSchedules.filter(s => s.day_number === day.id).sort((a,b) => (a.time_egypt || '').localeCompare(b.time_egypt || ''));
                   
                   return (
                     <div key={day.id} className="bg-[#161a22] border border-[#232936] rounded-xl overflow-hidden flex flex-col">
