@@ -24,6 +24,50 @@ const studentSchema = z.object({
   subscriptionDate: z.string().optional(),
 });
 
+// ==========================================
+// ⚙️ محرك الوقت وخريطة الأيام
+// ==========================================
+const TIMEZONE_MAP: Record<string, string> = {
+  'EST': 'America/New_York',
+  'CST': 'America/Chicago',
+  'MST 9': 'America/Denver',
+  'MST 10': 'America/Phoenix',
+  'PST': 'America/Los_Angeles',
+  'UK': 'Europe/London',
+  'KSA': 'Asia/Riyadh',
+  'EGYPT': 'Africa/Cairo'
+};
+
+function getEgyptTimeFromLocal(studentTime24: string, uiTimezone: string): string {
+  if (!studentTime24 || !uiTimezone) return '';
+  const ianaZone = TIMEZONE_MAP[uiTimezone] || 'Africa/Cairo';
+  
+  const now = new Date();
+  const cairoDate = new Date(now.toLocaleString('en-US', { timeZone: 'Africa/Cairo' }));
+  const studentDate = new Date(now.toLocaleString('en-US', { timeZone: ianaZone }));
+  
+  const diffHours = (cairoDate.getTime() - studentDate.getTime()) / (1000 * 60 * 60);
+
+  const [hoursStr, minutesStr] = studentTime24.split(':');
+  let hours = parseInt(hoursStr, 10);
+  hours = Math.round(hours + diffHours);
+
+  if (hours >= 24) hours -= 24;
+  if (hours < 0) hours += 24;
+
+  return `${hours.toString().padStart(2, '0')}:${minutesStr}:00`;
+}
+
+const WEEK_DAYS = [
+  { id: 6, name: 'السبت' },
+  { id: 0, name: 'الأحد' },
+  { id: 1, name: 'الإثنين' },
+  { id: 2, name: 'الثلاثاء' },
+  { id: 3, name: 'الأربعاء' },
+  { id: 4, name: 'الخميس' },
+  { id: 5, name: 'الجمعة' }
+];
+
 export default function Students() {
   const [supabase] = useState(() =>
     createBrowserClient(
@@ -105,6 +149,19 @@ export default function Students() {
   const [editTeacherSearch, setEditTeacherSearch] = useState('');
   const [isEditTeacherDropdownOpen, setIsEditTeacherDropdownOpen] = useState(false);
   const editDropdownRef = useRef<HTMLDivElement>(null);
+
+  // ==========================================
+  // حالات مدير الجداول الذكي (Schedule Manager)
+  // ==========================================
+  const [scheduleManagerStudent, setScheduleManagerStudent] = useState<any | null>(null);
+  const [studentSchedules, setStudentSchedules] = useState<any[]>([]);
+  const [scheduleLoading, setScheduleLoading] = useState(false);
+  // إضافة يوم جديد للطالب
+  const [newScheduleDayId, setNewScheduleDayId] = useState<string>('');
+  const [newScheduleTime, setNewScheduleTime] = useState<string>('');
+  // نقل الطالب لمعلم جديد
+  const [transferTeacherId, setTransferTeacherId] = useState<string>('');
+  // ==========================================
 
   const [toast, setToast] = useState<{msg: string, type: 'success' | 'error' | null}>({msg: '', type: null});
 
@@ -278,6 +335,11 @@ export default function Students() {
     if (!confirm(`هل أنت متأكد من تغيير حالة ${selectedStudents.length} طالب إلى "${statusNames[newStatus]}"؟`)) return;
     
     setBulkLoading(true);
+    
+    // الأتمتة: تزامن الحالة المجمعة مع جدول الحصص المركزي
+    const isActiveInSchedule = newStatus === 'active';
+    await supabase.from('schedules').update({ is_active: isActiveInSchedule }).in('student_id', selectedStudents);
+    
     const { error } = await supabase.from('students').update({ status: newStatus }).in('id', selectedStudents);
 
     if (!error) {
@@ -298,6 +360,11 @@ export default function Students() {
 
     setBulkLoading(true);
     const { error } = await supabase.from('students').update({ is_deleted: !showTrash }).in('id', selectedStudents);
+    
+    // إذا نقل للسلة، إخفاء الحصص. إذا تم استرجاعه، اجعله حسب حالته
+    if (!showTrash) {
+      await supabase.from('schedules').update({ is_active: false }).in('student_id', selectedStudents);
+    }
 
     if (!error) {
       showToast(`تم ${actionText} ${selectedStudents.length} طالب بنجاح!`, 'success');
@@ -347,6 +414,7 @@ export default function Students() {
       hourly_rate: validatedData.hourlyRate,
       subscription_date: validatedData.subscriptionDate || null,
       billing_status: validatedData.billingStatus,
+      timezone: 'EGYPT', // القيمة الافتراضية
       status: 'active',
       is_deleted: false
     }]);
@@ -375,6 +443,10 @@ export default function Students() {
       }
     }
 
+    // الأتمتة: تزامن الحالة الفردية مع جدول الحصص (إخفاء الحصص لو منسحب أو متوقف)
+    const isActiveInSchedule = newStatus === 'active';
+    await supabase.from('schedules').update({ is_active: isActiveInSchedule }).eq('student_id', studentId);
+
     const { error } = await supabase.from('students').update({ 
       status: newStatus,
       pause_start_date: null,
@@ -383,7 +455,7 @@ export default function Students() {
     }).eq('id', studentId);
 
     if (!error) {
-      showToast('تم تحديث حالة الطالب بنجاح.', 'success');
+      showToast('تم تحديث حالة الطالب وجدوله بنجاح.', 'success');
       fetchStudentsData(currentUserId, isMaster);
     } else {
       showToast('حدث خطأ أثناء التحديث.', 'error');
@@ -395,6 +467,9 @@ export default function Students() {
     if (!pausingStudent) return;
     setPauseLoading(true);
 
+    // الأتمتة: إخفاء الحصص من الجدول المركزي للمعلم عند التوقف المؤقت
+    await supabase.from('schedules').update({ is_active: false }).eq('student_id', pausingStudent.id);
+
     const { error } = await supabase.from('students').update({
       status: 'paused',
       pause_start_date: pauseStartDate,
@@ -403,7 +478,7 @@ export default function Students() {
     }).eq('id', pausingStudent.id);
 
     if (!error) {
-      showToast('تم تسجيل التوقف المؤقت بنجاح ⏸️', 'success');
+      showToast('تم تسجيل التوقف وإخفاء الجداول مؤقتاً ⏸️', 'success');
       setPausingStudent(null);
       fetchStudentsData(currentUserId, isMaster);
     } else {
@@ -505,6 +580,11 @@ export default function Students() {
       .update({ is_deleted: !currentDeletedState })
       .eq('id', studentId);
 
+    // الأتمتة للحصص
+    if (!currentDeletedState) {
+      await supabase.from('schedules').update({ is_active: false }).eq('student_id', studentId);
+    }
+
     if (!error) {
       showToast(`تم ${actionText} بنجاح`, 'success');
       fetchStudentsData(currentUserId, isMaster);
@@ -516,6 +596,8 @@ export default function Students() {
   const handleHardDeleteSingle = async (studentId: string) => {
     if (!confirm('⚠️ تحذير: سيتم مسح هذا الطالب نهائياً من قاعدة البيانات. هل أنت متأكد؟')) return;
     
+    // سيمسح الحصص أيضاً بفضل الـ Cascade أو يمكنك مسحها يدوياً
+    await supabase.from('schedules').delete().eq('student_id', studentId);
     const { error } = await supabase.from('students').delete().eq('id', studentId);
     
     if (!error) {
@@ -532,6 +614,7 @@ export default function Students() {
     
     setBulkLoading(true);
     const { error } = await supabase.from('students').delete().eq('is_deleted', true);
+    // تنظيف اليتيم من الجداول يعتمد على إعدادات قاعدة البيانات Supabase (On Delete Cascade)
     
     if (!error) {
       showToast('تم تنظيف السلة بالكامل! 🧹', 'success');
@@ -707,6 +790,104 @@ export default function Students() {
     return { label: 'ساري 🟢', color: 'text-emerald-400 border-emerald-900', days: `يجدد في ${nextRenewal.toLocaleDateString('en-GB')}` };
   };
 
+  // ==========================================
+  // وظائف مدير الجداول الذكي (Schedule Manager)
+  // ==========================================
+  const openScheduleManager = async (student: any) => {
+    setScheduleManagerStudent(student);
+    setScheduleLoading(true);
+    setNewScheduleDayId('');
+    setNewScheduleTime('');
+    setTransferTeacherId('');
+    
+    const { data } = await supabase.from('schedules').select('*').eq('student_id', student.id);
+    setStudentSchedules(data || []);
+    setScheduleLoading(false);
+  };
+
+  const formatTimeAMPM = (time24: string) => {
+    if (!time24) return '';
+    const [hourString, minute] = time24.split(':');
+    let hour = parseInt(hourString, 10);
+    const ampm = hour >= 12 ? 'PM' : 'AM';
+    hour = hour % 12;
+    hour = hour ? hour : 12; 
+    return `${hour}:${minute} ${ampm}`;
+  };
+
+  const handleUpdateScheduleTime = async (scheduleId: string, newLocalTime: string) => {
+    if (!newLocalTime) return;
+    const timeEgypt = getEgyptTimeFromLocal(newLocalTime, scheduleManagerStudent.timezone || 'EST');
+    const { error } = await supabase.from('schedules').update({
+      student_local_time: newLocalTime,
+      time_egypt: timeEgypt
+    }).eq('id', scheduleId);
+    
+    if (!error) {
+      showToast('تم تعديل وقت الحصة بنجاح', 'success');
+      // تحديث الواجهة فوراً
+      setStudentSchedules(prev => prev.map(s => s.id === scheduleId ? { ...s, student_local_time: newLocalTime, time_egypt: timeEgypt } : s));
+    } else {
+      showToast('خطأ أثناء تعديل الوقت', 'error');
+    }
+  };
+
+  const handleDeleteScheduleDay = async (scheduleId: string) => {
+    if (!confirm('هل تريد حذف هذه الحصة نهائياً من الجدول؟')) return;
+    const { error } = await supabase.from('schedules').delete().eq('id', scheduleId);
+    if (!error) {
+      showToast('تم مسح الحصة', 'success');
+      setStudentSchedules(prev => prev.filter(s => s.id !== scheduleId));
+    }
+  };
+
+  const handleAddNewScheduleDay = async () => {
+    if (!newScheduleDayId || !newScheduleTime) return showToast('يرجى تحديد اليوم والوقت', 'error');
+    
+    const dayObj = WEEK_DAYS.find(d => d.id.toString() === newScheduleDayId);
+    const timeEgypt = getEgyptTimeFromLocal(newScheduleTime, scheduleManagerStudent.timezone || 'EST');
+    
+    const payload = {
+      student_id: scheduleManagerStudent.id,
+      teacher_id: scheduleManagerStudent.teacher_id,
+      supervisor_id: scheduleManagerStudent.supervisor_id,
+      day_of_week: dayObj?.name,
+      day_number: parseInt(newScheduleDayId),
+      time_egypt: timeEgypt,
+      student_local_time: newScheduleTime,
+      duration: scheduleManagerStudent.session_duration || 30,
+      timezone: scheduleManagerStudent.timezone || 'EST',
+      is_active: scheduleManagerStudent.status === 'active'
+    };
+
+    const { data, error } = await supabase.from('schedules').insert([payload]).select();
+    if (!error && data) {
+      showToast('تمت إضافة الحصة للجدول بنجاح!', 'success');
+      setStudentSchedules(prev => [...prev, data[0]]);
+      setNewScheduleDayId('');
+      setNewScheduleTime('');
+    } else {
+      showToast('حدث خطأ أثناء الإضافة', 'error');
+    }
+  };
+
+  const handleTransferTeacher = async () => {
+    if (!transferTeacherId) return showToast('اختر المعلم الجديد أولاً', 'error');
+    if (!confirm('سيتم نقل الطالب بجميع حصصه الحالية إلى هذا المعلم. متأكد؟')) return;
+
+    setScheduleLoading(true);
+    // نقل المعلم في بيانات الطالب
+    await supabase.from('students').update({ teacher_id: transferTeacherId }).eq('id', scheduleManagerStudent.id);
+    // نقل المعلم في جدول الحصص
+    await supabase.from('schedules').update({ teacher_id: transferTeacherId }).eq('student_id', scheduleManagerStudent.id);
+    
+    showToast('تم نقل الطالب وجدوله بالكامل للمعلم الجديد! 🔄', 'success');
+    setScheduleManagerStudent(null);
+    fetchStudentsData(currentUserId, isMaster);
+    setScheduleLoading(false);
+  };
+  // ==========================================
+
   return (
     <div className="space-y-6 pb-24">
       {toast.msg && (
@@ -736,7 +917,7 @@ export default function Students() {
         </div>
       )}
 
-      {/* شريط العنوان والفلتر التنفيذي للمدير */}
+      {/* شريط العنوان */}
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-[#161a22] border border-[#232936] p-4 rounded-xl shadow-sm">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-gray-200">
@@ -766,10 +947,7 @@ export default function Students() {
 
           <div className="flex gap-2">
             {!showTrash && !isMaster && (
-              <button
-                onClick={() => setIsAddFormOpen(!isAddFormOpen)}
-                className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/50 hover:bg-[#C5A059] hover:text-[#12151c] flex items-center gap-2"
-              >
+              <button onClick={() => setIsAddFormOpen(!isAddFormOpen)} className="px-4 py-2.5 rounded-lg font-bold text-sm transition-all bg-[#C5A059]/20 text-[#C5A059] border border-[#C5A059]/50 hover:bg-[#C5A059] hover:text-[#12151c] flex items-center gap-2">
                 <span>{isAddFormOpen ? '➖ إغلاق النموذج' : '➕ إضافة طالب جديد'}</span>
               </button>
             )}
@@ -790,6 +968,7 @@ export default function Students() {
         </div>
       </div>
       
+      {/* نافذة الإضافة اليدوية */}
       {!showTrash && isAddFormOpen && !isMaster && (
         <div className="animate-in fade-in slide-in-from-top-4 duration-300">
           <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg mb-6">
@@ -907,6 +1086,7 @@ export default function Students() {
         </div>
       )}
 
+      {/* الفلاتر */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl p-4 sm:p-6 shadow-lg space-y-4">
         <div className="flex justify-between items-center border-b border-[#232936] pb-3">
           <h3 className="text-sm font-bold text-[#9BA5B5] flex items-center gap-2">
@@ -943,6 +1123,7 @@ export default function Students() {
         </div>
       </div>
 
+      {/* جدول عرض الطلاب */}
       <div className="bg-[#161a22] border border-[#232936] rounded-xl shadow-lg overflow-hidden transition-all duration-300">
         <div 
           className="p-4 border-b border-[#232936] bg-[#0d1015]/50 flex justify-between items-center cursor-pointer hover:bg-[#1b212b] transition-colors"
@@ -959,7 +1140,7 @@ export default function Students() {
         {isTableOpen && (
           <div className="animate-in fade-in duration-200">
             <div className="overflow-x-auto">
-              <table className="w-full text-right min-w-[950px] text-xs sm:text-sm">
+              <table className="w-full text-right min-w-[1050px] text-xs sm:text-sm">
                 <thead className="bg-[#0d1015] text-[#6B7A90]">
                   <tr>
                     <th className="p-4 w-12 text-center">
@@ -1040,7 +1221,9 @@ export default function Students() {
                           <div className="flex justify-center items-center gap-2">
                             {!showTrash ? (
                               <>
-                                <button onClick={() => openInvoiceModal(student)} title="إصدار فاتورة" className="bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white px-2.5 py-1.5 rounded-lg transition-colors font-bold text-xs">🧾 فاتورة</button>
+                                <button onClick={() => openInvoiceModal(student)} title="إصدار فاتورة" className="bg-blue-600/20 text-blue-400 hover:bg-blue-600 hover:text-white px-2.5 py-1.5 rounded-lg transition-colors font-bold text-xs">🧾</button>
+                                {/* الزر الجديد الخاص بالعيادة الجراحية للجداول */}
+                                <button onClick={() => openScheduleManager(student)} title="إدارة أيام ومواعيد الطالب" className="bg-purple-600/20 text-purple-400 hover:bg-purple-600 hover:text-white px-2.5 py-1.5 rounded-lg transition-colors font-bold text-xs">🗓️ الجداول</button>
                                 <button onClick={() => openEditModal(student)} title="تعديل بيانات الطالب" className="bg-[#C5A059]/20 hover:bg-[#C5A059] text-[#C5A059] hover:text-[#12151c] px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">✏️</button>
                                 <button onClick={() => handleToggleDelete(student.id, false)} title="نقل لسلة المحذوفات" className="bg-red-900/20 hover:bg-red-700 text-red-400 hover:text-white px-2.5 py-1.5 rounded-lg font-bold transition-colors text-xs">🗑️</button>
                               </>
@@ -1074,6 +1257,106 @@ export default function Students() {
           </div>
         )}
       </div>
+
+      {/* ============================================== */}
+      {/* 🗓️ النافذة الذكية لمدير الجداول (Schedule Manager) */}
+      {/* ============================================== */}
+      {scheduleManagerStudent && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+          <div className="bg-[#161a22] border border-purple-500/50 rounded-2xl p-6 w-full max-w-3xl shadow-[0_0_40px_rgba(168,85,247,0.15)] max-h-[95vh] overflow-y-auto animate-in zoom-in-95">
+            <div className="flex justify-between items-center mb-6 border-b border-[#232936] pb-4">
+              <div>
+                <h2 className="text-xl font-bold text-purple-400 flex items-center gap-2">
+                  🗓️ العيادة الجراحية للجداول
+                </h2>
+                <p className="text-gray-400 text-sm mt-1">الطالب: {scheduleManagerStudent.student_name} | المعلم: {scheduleManagerStudent.teachers?.full_name}</p>
+              </div>
+              <button onClick={() => setScheduleManagerStudent(null)} className="text-gray-400 hover:text-white bg-[#232936] hover:bg-red-900/50 px-3 py-1.5 rounded-lg transition-colors text-sm font-bold">✖ إغلاق</button>
+            </div>
+
+            {scheduleLoading ? (
+              <div className="text-center py-10 text-purple-400 font-bold animate-pulse">جاري تحميل الجدول...</div>
+            ) : (
+              <div className="space-y-6">
+                
+                {/* 1. قائمة الأوقات الحالية للتعديل أو الحذف */}
+                <div className="bg-[#0d1015] border border-[#232936] p-4 rounded-xl">
+                  <h3 className="text-white font-bold text-sm mb-3">📍 الأيام والأوقات المسجلة للطالب:</h3>
+                  {studentSchedules.length === 0 ? (
+                    <p className="text-gray-500 text-sm">لم يتم تسجيل أي أيام لهذا الطالب في الجدول المركزي.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {studentSchedules.map(sched => (
+                        <div key={sched.id} className="flex flex-col sm:flex-row gap-3 items-center bg-[#1b212b] p-3 rounded-lg border border-[#232936]">
+                          <div className="flex-1 font-bold text-[#C5A059] text-sm">
+                            {sched.day_of_week}
+                          </div>
+                          <div className="flex items-center gap-2 w-full sm:w-auto">
+                            <input 
+                              type="time" 
+                              defaultValue={sched.student_local_time}
+                              onBlur={(e) => {
+                                if (e.target.value !== sched.student_local_time) {
+                                  handleUpdateScheduleTime(sched.id, e.target.value);
+                                }
+                              }}
+                              className="bg-[#0d1015] border border-[#232936] text-white px-2 py-1.5 rounded text-sm focus:border-purple-500" 
+                              dir="ltr"
+                              title="تغيير الوقت سيتم حفظه تلقائياً عند النقر خارج المربع"
+                            />
+                            <span className="text-[10px] text-gray-500 bg-[#0d1015] px-2 py-1 rounded border border-[#232936]">
+                              بتوقيت: {sched.timezone}
+                            </span>
+                          </div>
+                          <button onClick={() => handleDeleteScheduleDay(sched.id)} className="bg-red-900/20 hover:bg-red-600 text-red-400 hover:text-white px-3 py-1.5 rounded text-xs font-bold transition-colors w-full sm:w-auto">
+                            حذف اليوم
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-[10px] text-gray-400 mt-3 text-center">💡 ملاحظة: لتغيير الوقت، اكتب الوقت الجديد في المربع واضغط في أي مكان فارغ بالخارج ليتم الحفظ تلقائياً.</p>
+                </div>
+
+                {/* 2. إضافة يوم إضافي للجدول */}
+                <div className="bg-[#1b212b]/50 border border-emerald-900/50 p-4 rounded-xl relative overflow-hidden">
+                  <div className="absolute top-0 right-0 w-1.5 h-full bg-emerald-500"></div>
+                  <h3 className="text-emerald-400 font-bold text-sm mb-3">➕ إضافة حصة جديدة للطالب (يوم إضافي)</h3>
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <select value={newScheduleDayId} onChange={(e) => setNewScheduleDayId(e.target.value)} className="flex-1 bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-emerald-500">
+                      <option value="">-- اختر اليوم --</option>
+                      {WEEK_DAYS.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    </select>
+                    <input type="time" value={newScheduleTime} onChange={(e) => setNewScheduleTime(e.target.value)} className="flex-1 bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-emerald-500" dir="ltr" />
+                    <button onClick={handleAddNewScheduleDay} className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-2.5 rounded-lg text-sm transition-colors">
+                      إضافة للجدول
+                    </button>
+                  </div>
+                </div>
+
+                {/* 3. نقل الطالب لمعلم آخر */}
+                <div className="bg-[#1b212b]/50 border border-orange-900/50 p-4 rounded-xl relative overflow-hidden">
+                  <div className="absolute top-0 right-0 w-1.5 h-full bg-orange-500"></div>
+                  <h3 className="text-orange-400 font-bold text-sm mb-3">🔄 نقل الطالب بجدوله لمعلم آخر</h3>
+                  <p className="text-[11px] text-gray-400 mb-3">سيتم نقل جميع الحصص الحالية والأوقات لمعلم جديد بضغطة زر.</p>
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <select value={transferTeacherId} onChange={(e) => setTransferTeacherId(e.target.value)} className="flex-1 bg-[#0d1015] border border-[#232936] text-white px-3 py-2.5 rounded-lg text-sm outline-none focus:border-orange-500">
+                      <option value="">-- اختر المعلم الجديد --</option>
+                      {teachers.filter(t => t.id !== scheduleManagerStudent.teacher_id).map(t => (
+                        <option key={t.id} value={t.id}>{t.full_name}</option>
+                      ))}
+                    </select>
+                    <button onClick={handleTransferTeacher} className="bg-orange-600 hover:bg-orange-500 text-white font-bold px-4 py-2.5 rounded-lg text-sm transition-colors">
+                      نقل الطالب والجداول
+                    </button>
+                  </div>
+                </div>
+
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {pausingStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
@@ -1198,7 +1481,7 @@ export default function Students() {
                 </div>
                 <div>
                   <label className="block text-[#C5A059] text-[10px] sm:text-xs font-bold mb-2">تاريخ الاشتراك</label>
-                  <input type="date" value={editSubscriptionDate} onChange={e=>setSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
+                  <input type="date" value={editSubscriptionDate} onChange={e=>setEditSubscriptionDate(e.target.value)} className="w-full bg-[#0d1015] border border-[#C5A059]/30 text-white px-2 py-2 rounded-lg text-sm focus:outline-none focus:border-[#C5A059]" />
                 </div>
               </div>
 
