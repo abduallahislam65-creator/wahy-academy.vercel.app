@@ -28,7 +28,7 @@ export async function POST(req: Request) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "llama-3.1-8b-instant", // 👈 النموذج السريع، المجاني، والمدعوم
+        model: "llama3-8b-8192", // 👈 الموديل المجاني والمستقر المتاح لحسابك
         response_format: { type: "json_object" }, 
         max_tokens: 500,
         temperature: 0.1,
