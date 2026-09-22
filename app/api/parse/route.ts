@@ -18,11 +18,8 @@ export async function POST(req: Request) {
     - "studentTime": موعد الحصة بتوقيت الطالب.
     - "localTime": موعد الحصة بتوقيتنا.
     - "teacherName": اسم المعلم.
-    نص الرسالة: ${rawMessage}
-    
-    IMPORTANT: Output ONLY a raw JSON object. Do not use markdown blocks like \`\`\`json. Start directly with {.`;
+    نص الرسالة: ${rawMessage}`;
 
-    // 👈 قمنا بفصل الرابط هنا ليكون نظيفاً ومحمياً من أخطاء النسخ
     const apiUrl = "https://api.groq.com/openai/v1/chat/completions";
 
     const response = await fetch(apiUrl, {
@@ -32,14 +29,14 @@ export async function POST(req: Request) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "gemma2-9b-it",
+        model: "qwen/qwen3.8-27b", // 👈 الموديل المعتمد والمتاح في خطتك
         response_format: { type: "json_object" }, 
         max_tokens: 500,
-        temperature: 0,
+        temperature: 0.1, // درجة حرارة منخفضة لضمان الدقة
         messages: [
           { 
             role: "system", 
-            content: "You are a JSON data extractor. Output raw JSON only. Never use markdown formatting." 
+            content: "You are a precise data extractor. You must output ONLY a valid JSON object. Do not add any extra text or markdown formatting." 
           },
           { role: "user", content: prompt }
         ]
