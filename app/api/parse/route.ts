@@ -5,7 +5,7 @@ export async function POST(req: Request) {
   try {
     const { rawMessage } = await req.json();
     
-    // المفتاح الآن محمي في السيرفر ولن يظهر للمستخدم أبداً
+    // المفتاح محمي في السيرفر ولن يظهر للمستخدم
     const apiKey = process.env.NEXT_PUBLIC_GROQ_API_KEY || process.env.GROQ_API_KEY;
     
     if (!apiKey) {
@@ -28,10 +28,10 @@ export async function POST(req: Request) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "llama-3.3-70b-versatile", // 👈 تم التحديث إلى الموديل الإنتاجي الجديد
+        model: "llama-3.1-8b-instant", // 👈 النموذج السريع، المجاني، والمدعوم
         response_format: { type: "json_object" }, 
-        max_tokens: 500, // 👈 هذا هو السطر الوحيد الذي أضفناه لحل مشكلة Limit 8000
-        temperature: 0.1, // 👈 لمنع الذكاء الاصطناعي من التأليف
+        max_tokens: 500,
+        temperature: 0.1,
         messages: [
           { 
             role: "system", 
