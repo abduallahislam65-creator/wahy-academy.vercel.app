@@ -1,4 +1,4 @@
-// المسار: app/api/parse/route.ts
+// app/api/parse/route.ts
 import { NextResponse } from 'next/server';
 
 export async function POST(req: Request) {
@@ -28,7 +28,7 @@ export async function POST(req: Request) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "groq/compound-mini", 
+        model: "llama-3.3-70b-versatile", // 👈 تم التحديث إلى الموديل الإنتاجي الجديد
         response_format: { type: "json_object" }, 
         max_tokens: 500, // 👈 هذا هو السطر الوحيد الذي أضفناه لحل مشكلة Limit 8000
         temperature: 0.1, // 👈 لمنع الذكاء الاصطناعي من التأليف
