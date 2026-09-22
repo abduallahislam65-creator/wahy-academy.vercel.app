@@ -27,10 +27,10 @@ export async function POST(req: Request) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "mixtral-8x7b-32768", // 👈 النموذج المجاني والمستقر
+        model: "openai/gpt-oss-20b", // 👈 Moodeela bilisaa fi baay'ee saffisaa ta'e
         response_format: { type: "json_object" }, 
         max_tokens: 500,
-        temperature: 0.1, // لمنع الهلوسة
+        temperature: 0.1,
         messages: [
           { 
             role: "system", 
