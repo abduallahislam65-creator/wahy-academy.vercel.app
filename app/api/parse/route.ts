@@ -11,7 +11,6 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "مفتاح الذكاء الاصطناعي مفقود من الخادم" }, { status: 500 });
     }
 
-    // 👈 أضفنا تعليمة صارمة تمنعه من استخدام علامات الماركدون لتجنب خطأ Groq
     const prompt = `استخرج البيانات التالية بصيغة JSON فقط:
     - "studentInfo": أسماء الطلاب وأعمارهم.
     - "subjects": المادة المطلوبة.
@@ -23,17 +22,20 @@ export async function POST(req: Request) {
     
     IMPORTANT: Output ONLY a raw JSON object. Do not use markdown blocks like \`\`\`json. Start directly with {.`;
 
-    const response = await fetch("[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)", {
+    // 👈 قمنا بفصل الرابط هنا ليكون نظيفاً ومحمياً من أخطاء النسخ
+    const apiUrl = "https://api.groq.com/openai/v1/chat/completions";
+
+    const response = await fetch(apiUrl, {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${apiKey.trim()}`,
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "gemma2-9b-it", // 👈 الموديل المجاني، السريع، والمتاح للجميع
+        model: "gemma2-9b-it",
         response_format: { type: "json_object" }, 
         max_tokens: 500,
-        temperature: 0, // 👈 جعلناها 0 ليصبح دقيقاً ولا يثرثر
+        temperature: 0,
         messages: [
           { 
             role: "system", 
