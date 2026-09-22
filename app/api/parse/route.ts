@@ -1,11 +1,10 @@
-// app/api/parse/route.ts
 import { NextResponse } from 'next/server';
 
 export async function POST(req: Request) {
   try {
     const { rawMessage } = await req.json();
     
-    // المفتاح محمي في السيرفر ولن يظهر للمستخدم
+    // المفتاح محمي في السيرفر ولن يظهر للمستخدم أبداً
     const apiKey = process.env.NEXT_PUBLIC_GROQ_API_KEY || process.env.GROQ_API_KEY;
     
     if (!apiKey) {
@@ -28,10 +27,10 @@ export async function POST(req: Request) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "llama3-8b-8192", // 👈 الموديل المجاني والمستقر المتاح لحسابك
+        model: "mixtral-8x7b-32768", // 👈 النموذج المجاني والمستقر
         response_format: { type: "json_object" }, 
         max_tokens: 500,
-        temperature: 0.1,
+        temperature: 0.1, // لمنع الهلوسة
         messages: [
           { 
             role: "system", 
