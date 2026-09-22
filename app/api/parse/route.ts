@@ -11,6 +11,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "مفتاح الذكاء الاصطناعي مفقود من الخادم" }, { status: 500 });
     }
 
+    // 👈 أضفنا تعليمة صارمة تمنعه من استخدام علامات الماركدون لتجنب خطأ Groq
     const prompt = `استخرج البيانات التالية بصيغة JSON فقط:
     - "studentInfo": أسماء الطلاب وأعمارهم.
     - "subjects": المادة المطلوبة.
@@ -18,23 +19,25 @@ export async function POST(req: Request) {
     - "studentTime": موعد الحصة بتوقيت الطالب.
     - "localTime": موعد الحصة بتوقيتنا.
     - "teacherName": اسم المعلم.
-    نص الرسالة: ${rawMessage}`;
+    نص الرسالة: ${rawMessage}
+    
+    IMPORTANT: Output ONLY a raw JSON object. Do not use markdown blocks like \`\`\`json. Start directly with {.`;
 
-    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    const response = await fetch("[https://api.groq.com/openai/v1/chat/completions](https://api.groq.com/openai/v1/chat/completions)", {
       method: "POST",
       headers: {
         "Authorization": `Bearer ${apiKey.trim()}`,
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model: "openai/gpt-oss-20b", 
-        // 👈 قمنا بحذف response_format الذي كان يسبب خطأ الحظر من Groq
+        model: "gemma2-9b-it", // 👈 الموديل المجاني، السريع، والمتاح للجميع
+        response_format: { type: "json_object" }, 
         max_tokens: 500,
-        temperature: 0.1,
+        temperature: 0, // 👈 جعلناها 0 ليصبح دقيقاً ولا يثرثر
         messages: [
           { 
             role: "system", 
-            content: "You are a data extractor. Output ONLY valid JSON starting with { and ending with }. Do not output any markdown, no asterisks, and no conversational text." 
+            content: "You are a JSON data extractor. Output raw JSON only. Never use markdown formatting." 
           },
           { role: "user", content: prompt }
         ]
@@ -44,13 +47,7 @@ export async function POST(req: Request) {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error?.message || "خطأ في السيرفر");
 
-    const content = data.choices[0].message.content;
-    
-    // 👈 محرك استخراج آمن: يبحث عن أول قوس { وآخر قوس } ويتجاهل أي ثرثرة خارجها
-    const jsonMatch = content.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) throw new Error("لم يتمكن الموديل من صياغة البيانات بشكل صحيح.");
-    
-    const parsedData = JSON.parse(jsonMatch[0]);
+    const parsedData = JSON.parse(data.choices[0].message.content);
     return NextResponse.json(parsedData);
     
   } catch (error: any) {
